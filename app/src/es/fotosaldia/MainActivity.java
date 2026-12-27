@@ -176,13 +176,13 @@ public final class MainActivity extends Activity {
     }
 
     private void decide() {
+        Actualizador.buscar(this, false);
         boolean ver = datos.opcion("soloVer"), ninos = datos.opcion("ninos");
         if (!ver && !Sincro.permiso()) permiso();
         else if (datos.cliente().isEmpty()) cliente();
         else if (!datos.conSesion()) cuenta(null);
         else if (ver) {
             fotos();
-            Actualizador.buscar(this, false);
         } else if (datos.movil().isEmpty() || datos.e.getBoolean("confirmar", false)) nombre();
         else if (datos.aMano().isEmpty() && !ninos) albumes();
         else if (datos.aMano().isEmpty()) {
@@ -202,7 +202,6 @@ public final class MainActivity extends Activity {
         else {
             Sincro.programa(this, false);
             inicio();
-            Actualizador.buscar(this, false);
         }
     }
 
@@ -254,6 +253,14 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (pantalla.equals("cerrada")) {
             super.onBackPressed(); // Sin huella, atrás solo sale de la app.
+            return;
+        }
+        if (pantalla.equals("web")) {
+            if (web != null && web.canGoBack()) web.goBack();
+            else {
+                cierraWeb();
+                cuenta(null);
+            }
             return;
         }
         if (pantalla.equals("fotos") && visor != null && visor.atras()) return;
@@ -426,18 +433,107 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, new Acceso(datos).entrada()));
+                    // Como pestaña de la propia app: así el navegador deja volver a ella al terminar.
+                    Intent i = new Intent(Intent.ACTION_VIEW, new Acceso(datos).entrada());
+                    Bundle b = new Bundle();
+                    b.putBinder("android.support.customtabs.extra.SESSION", null);
+                    startActivity(i.putExtras(b));
                 } catch (Exception x) {
                     di("No he podido abrir el navegador");
                 }
             }
         }, true);
+        nota("¿Entras y no vuelve a la app? Prueba así: la página de Microsoft se abre aquí dentro.");
+        paso("Entrar sin salir de la app", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dentro();
+            }
+        }, false);
         paso("Cambiar el identificador", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 cliente();
             }
         }, false);
+        nota("Versión " + Actualizador.instalada(this));
+    }
+
+    private android.webkit.WebView web;
+
+    /** La página de Microsoft dentro de la app, por si el navegador no deja volver. */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private void dentro() {
+        final Uri u;
+        try {
+            u = new Acceso(datos).entrada();
+        } catch (Exception e) {
+            di("No se ha podido preparar la entrada");
+            return;
+        }
+        LinearLayout c = libre("web");
+        cierraWeb();
+        try {
+            web = new android.webkit.WebView(this);
+        } catch (RuntimeException e) {
+            cuenta("Este móvil no puede abrir la página aquí dentro. Usa el otro botón.");
+            return;
+        }
+        android.webkit.CookieManager.getInstance().removeAllCookies(null);
+        android.webkit.WebSettings w = web.getSettings();
+        w.setJavaScriptEnabled(true);
+        w.setDomStorageEnabled(true);
+        w.setAllowFileAccess(false);
+        w.setAllowContentAccess(false);
+        web.setWebViewClient(new android.webkit.WebViewClient() {
+            private boolean hecho;
+
+            private boolean mia(Uri x) {
+                if ("https".equals(x.getScheme())) return false;
+                if ("fotosaldia".equals(x.getScheme()) && !hecho) {
+                    hecho = true;
+                    h.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            cierraWeb();
+                            termina(x2);
+                        }
+                    });
+                    x2 = x;
+                }
+                return true;
+            }
+
+            private Uri x2;
+
+            @Override
+            public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest q) {
+                return mia(q.getUrl());
+            }
+
+            @Override
+            public void onReceivedError(android.webkit.WebView v, android.webkit.WebResourceRequest q, android.webkit.WebResourceError e) {
+                if (!q.isForMainFrame() || hecho) return;
+                if ("fotosaldia".equals(q.getUrl().getScheme())) mia(q.getUrl());
+                else if ("https".equals(q.getUrl().getScheme())) h.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        cierraWeb();
+                        cuenta("No se ha podido abrir la página de Microsoft. ¿Hay internet?");
+                    }
+                });
+            }
+        });
+        c.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        web.loadUrl(u.toString());
+    }
+
+    private void cierraWeb() {
+        if (web == null) return;
+        android.webkit.CookieManager.getInstance().removeAllCookies(null); // La sesión de la página no se guarda.
+        if (web.getParent() != null) ((android.view.ViewGroup) web.getParent()).removeView(web);
+        web.destroy();
+        web = null;
     }
 
     private void termina(final Uri u) {
