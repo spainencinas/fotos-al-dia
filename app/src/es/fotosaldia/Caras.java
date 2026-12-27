@@ -26,7 +26,9 @@ import java.util.List;
 final class Caras {
     static final class Cara {
         float[] v;
-        float calidad;
+        float calidad, prota;
+        float x, y, w, h; // Dónde está, en proporción a la foto.
+        float frente, nitida;
         byte[] retrato;
     }
 
@@ -92,6 +94,9 @@ final class Caras {
                 if (Math.min(d[2], d[3]) < MINIMO) continue;
                 r.caras.add(cara(b, bgr, gris, caras.row(i), d));
             }
+            float mayor = 0.001f;
+            for (Cara c : r.caras) mayor = Math.max(mayor, c.h);
+            for (Cara c : r.caras) c.prota = Reconocedor.protagonismo(c.h, mayor, c.x + c.w / 2, c.y + c.h / 2, c.frente, c.nitida);
             return r;
         } finally {
             rgba.release();
@@ -124,6 +129,12 @@ final class Caras {
             float ojos = Math.abs(d[6] - d[4]), frente = ojos < 1 ? 0 : 1 - Math.min(1, Math.abs(d[8] - (d[4] + d[6]) / 2) / ojos * 2);
             float grande = Math.min(1, Math.max(d[2], d[3]) / (0.35f * Math.max(b.getWidth(), b.getHeight())));
             c.calidad = 0.35f * nitida + 0.25f * frente + 0.2f * grande + 0.2f * clara;
+            c.frente = frente;
+            c.nitida = nitida;
+            c.x = d[0] / b.getWidth();
+            c.y = d[1] / b.getHeight();
+            c.w = d[2] / b.getWidth();
+            c.h = d[3] / b.getHeight();
             c.retrato = retrato(b, d);
             return c;
         } finally {

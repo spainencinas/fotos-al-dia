@@ -26,6 +26,7 @@ final class Personas {
     private final Datos datos;
     private final Indice ind;
     private final Set<Long> luego = new HashSet<>();
+    private int modo;
 
     Personas(MainActivity a, Datos d) {
         this.a = a;
@@ -52,23 +53,33 @@ final class Personas {
         c.addView(t);
         String error = datos.e.getString("caras_error", null);
         if (!marcha && error != null) c.addView(Pinta.texto(a, error, 15, Pinta.ERROR, false), Pinta.ancho(a, 6));
-        c.addView(Pinta.boton(a, marcha ? "Parar" : "Buscar caras ahora", false, new View.OnClickListener() {
+        if (marcha) c.addView(Pinta.boton(a, "Parar", false, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (Escaner.enMarcha()) {
-                    Escaner.parar = true;
-                    a.di("Parando…");
-                } else a.buscaCaras();
+                Escaner.parar = true;
+                a.di("Parando…");
             }
         }), Pinta.ancho(a, 12));
-
-        int n = ind.porPreguntar();
-        if (n > 0) a.fila("¿Quién es?", n == 1 ? "Hay 1 persona sin nombre. Toca para ponérselo." : "Hay " + n + " personas sin nombre. Toca para ponérselo.",
+        a.paso("Vamos a buscar caras", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!Escaner.enMarcha()) a.buscaCaras();
+                empieza(Indice.RECIENTES);
+            }
+        }, true);
+        int n = ind.porPreguntar(), paso = ind.dePaso();
+        if (n > 0) a.fila("Se repiten y no tienen nombre", n == 1 ? "1 persona. Toca para ponérselo." : n + " personas. Toca para ponérselo.",
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        luego.clear();
-                        quien();
+                        empieza(Indice.REPETIDAS);
+                    }
+                });
+        if (paso > 0) a.fila("Gente de paso", (paso == 1 ? "1 cara que sale" : paso + " caras que salen") + " de fondo y no se repiten. No te pregunto por ellas; toca si quieres revisarlas.",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        empieza(Indice.PASO);
                     }
                 });
         final List<Indice.Persona> p = ind.personas();
@@ -115,7 +126,7 @@ final class Personas {
         }, false);
 
         a.apartado("Personas");
-        if (p.isEmpty()) a.nota("Aún no hay nadie con nombre. Cuando se hayan mirado algunas fotos, aquí te preguntaré quién es cada uno.");
+        if (p.isEmpty()) a.nota("Aún no hay nadie con nombre. Pulsa «Vamos a buscar caras» y te iré preguntando.");
         for (final Indice.Persona x : p) persona(x);
         a.cada(new Runnable() {
             @Override
@@ -185,20 +196,73 @@ final class Personas {
 
     // --- ¿Quién es? ---
 
+    private void empieza(int modo) {
+        this.modo = modo;
+        luego.clear();
+        quien();
+    }
+
+    /** Busca la siguiente cara. Aparte, porque comparar con todas puede tardar un poco. */
     void quien() {
-        final Indice.Monton m = ind.siguiente(luego);
-        if (m == null) {
+        a.nueva("quien", "Un momento…", null);
+        a.fondo(new MainActivity.Trabajo<Indice.Monton>() {
+            @Override
+            public Indice.Monton haz() {
+                return ind.siguiente(luego, modo);
+            }
+
+            @Override
+            public void listo(Indice.Monton m) {
+                if (m != null) pregunta(m);
+                else espera();
+            }
+        });
+    }
+
+    /** No hay nadie por quien preguntar: o se están mirando fotos, o se ha acabado. */
+    private void espera() {
+        if (!Escaner.enMarcha() && !luego.isEmpty()) {
             a.di("No hay más caras por ahora");
             pinta();
             return;
         }
-        a.nueva("quien", m.quiza != null ? "¿Es " + m.quiza.nombre + "?" : "¿Quién es?", "Sale en " + m.fotos + " fotos.");
+        final long desde = System.currentTimeMillis();
+        a.nueva("quien", "Buscando caras…", "Empiezo por las fotos más recientes. En cuanto encuentre una hecha a alguien que no conozco, te pregunto.");
+        final TextView t = a.nota("");
+        a.paso("Terminar", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pinta();
+            }
+        }, false);
+        a.nota("Si sales, sigo mirando fotos en segundo plano.");
+        a.cada(new Runnable() {
+            private int antes = Escaner.miradas.get();
+
+            @Override
+            public void run() {
+                t.setText(Escaner.enMarcha() ? Escaner.miradas.get() + " fotos miradas\n" + Escaner.donde : "Empezando…");
+                if (Escaner.enMarcha() && Escaner.miradas.get() >= antes + 3) quien();
+                else if (!Escaner.enMarcha() && System.currentTimeMillis() - desde > 15000) {
+                    a.di("No quedan caras por preguntar");
+                    pinta();
+                }
+            }
+        });
+    }
+
+    private void pregunta(final Indice.Monton m) {
+        a.nueva("quien", m.quiza != null ? "¿Es " + m.quiza.nombre + "?" : "¿Quién es?", m.recurrente ? "Se repite: sale en " + m.fotos + " fotos de " + (m.dias == 1 ? "un día." : m.dias + " días distintos.")
+                : m.fotos == 1 ? "De momento sale en una sola foto." : "De momento sale en " + m.fotos + " fotos.");
+        if (m.foto != null) foto(m);
+        if (m.retratos.size() > 1 || m.foto == null) {
         LinearLayout f = null;
         for (int i = 0; i < m.retratos.size(); i++) {
             if (i % 3 == 0) a.caja.addView(f = new LinearLayout(a), Pinta.ancho(a, 10));
             ImageView v = cara(m.retratos.get(i), 96);
             ((LinearLayout.LayoutParams) v.getLayoutParams()).rightMargin = Pinta.dp(a, 10);
             f.addView(v);
+        }
         }
         if (m.quiza != null) {
             a.paso("Sí, es " + m.quiza.nombre, new View.OnClickListener() {
@@ -251,7 +315,7 @@ final class Personas {
                 quien();
             }
         }, false);
-        a.paso("No me interesa esta persona", new View.OnClickListener() {
+        a.paso(m.recurrente ? "No me interesa esta persona" : "Pasaba por allí", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 es(m.id, Indice.NO_INTERESA, false);
@@ -259,16 +323,67 @@ final class Personas {
         }, false);
     }
 
+    /** La foto entera, con un marco en la cara por la que se pregunta. */
+    private void foto(final Indice.Monton m) {
+        final Bitmap[] b = {null};
+        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(Pinta.dp(a, 3));
+        p.setColor(Pinta.ACENTO);
+        final View v = new View(a) {
+            @Override
+            protected void onDraw(android.graphics.Canvas c) {
+                if (b[0] == null) return;
+                float e = Math.min((float) getWidth() / b[0].getWidth(), (float) getHeight() / b[0].getHeight());
+                float w = b[0].getWidth() * e, h = b[0].getHeight() * e, x = (getWidth() - w) / 2, y = (getHeight() - h) / 2;
+                c.drawBitmap(b[0], null, new android.graphics.RectF(x, y, x + w, y + h), new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+                float g = m.w * w * 0.15f;
+                c.drawRoundRect(x + m.x * w - g, y + m.y * h - g, x + (m.x + m.w) * w + g, y + (m.y + m.h) * h + g, g * 2, g * 2, p);
+            }
+        };
+        v.setBackgroundColor(Pinta.TARJETA);
+        v.setContentDescription("Foto con la cara marcada");
+        LinearLayout.LayoutParams q = Pinta.ancho(a, 14);
+        q.height = Pinta.dp(a, 280);
+        a.caja.addView(v, q);
+        a.nota(android.text.format.DateFormat.getMediumDateFormat(a).format(new java.util.Date(m.foto.fecha)) + " · " + m.ruta);
+        a.fondo(new MainActivity.Trabajo<Bitmap>() {
+            @Override
+            public Bitmap haz() {
+                try {
+                    Graph g = Sincro.nube(datos);
+                    g.miniatura(m.foto);
+                    if (m.foto.media == null) return null;
+                    byte[] x = g.imagen(m.foto.media);
+                    return BitmapFactory.decodeByteArray(x, 0, x.length);
+                } catch (java.io.IOException e) {
+                    return null; // Quedan los retratos guardados.
+                }
+            }
+
+            @Override
+            public void listo(Bitmap x) {
+                b[0] = x;
+                v.invalidate();
+            }
+        });
+    }
+
     private void es(final long monton, final long persona, final boolean nueva) {
         a.fondo(new MainActivity.Trabajo<Void>() {
+            private int solas;
+
             @Override
             public Void haz() {
+                int antes = ind.conNombre(true);
                 ind.es(monton, persona);
+                solas = ind.conNombre(true) - antes;
                 return null;
             }
 
             @Override
             public void listo(Void v) {
+                if (solas > 0) a.di(solas == 1 ? "He reconocido otra cara más" : "He reconocido " + solas + " caras más");
                 if (nueva) grupos(persona, new Runnable() {
                     @Override
                     public void run() {
@@ -310,9 +425,15 @@ final class Personas {
         a.paso("Ver sus fotos", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                a.verPersona(x.id, x.nombre);
+                a.verPersona(x.id, x.nombre, false);
             }
         }, true);
+        a.paso("Solo las fotos hechas a esta persona", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                a.verPersona(x.id, x.nombre, true);
+            }
+        }, false);
         a.paso("Crear un álbum", new View.OnClickListener() {
             @Override
             public void onClick(View v) {

@@ -73,8 +73,7 @@ final class Papelera {
             Long t = m.get(i.id);
             if (t == null) fechas.fecha(i.id, ahora);
             else if (ahora - t > UN_ANO) {
-                nube.borra(i);
-                n++;
+                if (nube.borraCaducada(i, id)) n++;
                 continue;
             }
             vistas.add(i.id);

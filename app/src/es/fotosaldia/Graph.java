@@ -41,6 +41,7 @@ class Graph {
 
     static final class Item {
         String id, nombre, etag, ctag, hash, mini, media;
+        String padre;
         String unidad; // Solo si es de una carpeta que ha compartido otra persona: el OneDrive de esa persona.
         long tam, fecha, hecha; // hecha: cuándo se hizo la foto, si se sabe.
         int dentro;
@@ -54,13 +55,13 @@ class Graph {
 
     static final String BASE = "https://graph.microsoft.com/v1.0";
     static final int TROZO = 320 * 1024 * 16; // 5 MiB: tiene que ser múltiplo de 320 KiB.
-    private static final String CAMPOS = "?$select=id,name,size,eTag,cTag,file,folder,remoteItem,fileSystemInfo";
+    private static final String CAMPOS = "?$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,fileSystemInfo";
 
     private final String base;
     private final Llave llave;
     private final Control control;
     long espera = 1000;
-    /** Siempre falso en la app: nada de lo que haga puede borrar en OneDrive. Solo lo cambian las pruebas. */
+    /** Siempre falso en la app: solo se puede borrar lo caducado de la papelera (borraCaducada). Lo cambian las pruebas. */
     boolean puedeBorrar;
 
     Graph(String base, Llave llave, Control control) {
@@ -297,6 +298,17 @@ class Graph {
             for (Item i : hijos(padre)) if (i.carpeta && i.nombre.equalsIgnoreCase(nombre)) return i;
             throw f;
         }
+    }
+
+    /**
+     * Lo único que la app puede borrar: una foto que lleva un año en la papelera. Mira otra vez que siga en esa misma
+     * carpeta; si la han sacado de allí, no la toca. Pasa a la papelera de reciclaje de OneDrive.
+     */
+    boolean borraCaducada(Item i, String carpeta) throws IOException {
+        Item ya = ficha(i.id);
+        if (ya == null || ya.carpeta || !carpeta.equals(ya.padre)) return false;
+        pide("DELETE", "/me/drive/items/" + i.id, null, ya.etag);
+        return true;
     }
 
     /** Lo manda a la papelera de reciclaje de OneDrive. */
@@ -579,6 +591,8 @@ class Graph {
         }
         JSONObject a = j.optJSONObject("file"), h = a == null ? null : a.optJSONObject("hashes");
         if (h != null && !h.isNull("quickXorHash")) i.hash = h.optString("quickXorHash", null);
+        JSONObject pa = j.optJSONObject("parentReference");
+        if (pa != null) i.padre = pa.optString("id", null);
         JSONObject ph = j.optJSONObject("photo");
         if (ph != null && !ph.isNull("takenDateTime")) i.hecha = fecha(ph.optString("takenDateTime"));
         JSONObject s = j.optJSONObject("fileSystemInfo");

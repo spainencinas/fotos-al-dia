@@ -20,8 +20,8 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$ANDRO
   $(find src terceros/java "$S/gen" -name '*.java')
 JAVA_XMX=2g dalvik-exchange --dex --min-sdk-version=28 --output="$S/classes.dex" "$S/clases"
 cp -r lib assets "$S/"
-(cd "$S" && zip -qr -9 base.apk classes.dex lib assets)
+(cd "$S" && zip -qrD -9 base.apk classes.dex lib assets)
 zipalign -f 4 "$S/base.apk" "$S/lista.apk"
-apksigner sign --ks "$LLAVE" --ks-pass env:CLAVE_LLAVE --out "$SALIDA" "$S/lista.apk"
+apksigner sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --min-sdk-version 23 --ks "$LLAVE" --ks-pass env:CLAVE_LLAVE --out "$SALIDA" "$S/lista.apk"
 apksigner verify --print-certs "$SALIDA" | grep -v WARNING
 echo "$VERSION" > ../version.txt

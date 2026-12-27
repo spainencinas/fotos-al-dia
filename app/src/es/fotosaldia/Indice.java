@@ -40,6 +40,11 @@ final class Indice extends SQLiteOpenHelper {
         long id;
         int fotos;
         final List<byte[]> retratos = new ArrayList<>();
+        Graph.Item foto; // La foto más reciente en la que se le ve bien, y dónde está su cara.
+        String ruta;
+        float x, y, w, h;
+        int dias;
+        boolean recurrente;
         Persona quiza; // Alguien conocido que se parece, para preguntar «¿Es…?».
     }
 
@@ -58,7 +63,7 @@ final class Indice extends SQLiteOpenHelper {
     }
 
     private Indice(Context c) {
-        super(c, "personas.db", null, 1);
+        super(c, "personas.db", null, 2);
     }
 
     @Override
@@ -88,10 +93,13 @@ final class Indice extends SQLiteOpenHelper {
         d.execSQL("INSERT INTO grupos(nombre) VALUES('Familia completa')");
         d.execSQL("INSERT INTO grupos(nombre, padre) VALUES('Familia', 1), ('Familia política', 1)");
         d.execSQL("INSERT INTO grupos(nombre) VALUES('Amigos'), ('Trabajo')");
+        onUpgrade(d, 1, 2);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int a, int b) {
+        for (String x : new String[]{"x", "y", "w", "h", "prota"}) d.execSQL("ALTER TABLE caras ADD COLUMN " + x + " REAL DEFAULT 0");
+        d.execSQL("UPDATE fotos SET marca=''"); // Se miran otra vez, para saber dónde está cada cara.
     }
 
     private static byte[] bytes(float[] v) {
@@ -169,6 +177,11 @@ final class Indice extends SQLiteOpenHelper {
                 v.put("v", bytes(c.v));
                 v.put("calidad", c.calidad);
                 v.put("retrato", c.retrato);
+                v.put("x", c.x);
+                v.put("y", c.y);
+                v.put("w", c.w);
+                v.put("h", c.h);
+                v.put("prota", c.prota);
                 Reconocedor.Respuesta q = r.quien(c.v);
                 long m = 0;
                 if (q != null && q.seguro) v.put("persona", q.persona);
@@ -212,32 +225,69 @@ final class Indice extends SQLiteOpenHelper {
 
     // --- ¿Quién es? ---
 
-    private static final String PREGUNTABLES = "SELECT monton, COUNT(DISTINCT foto) n FROM caras WHERE persona=0 AND monton>0 GROUP BY monton HAVING n>=3";
+    /** Cada montón de caras sin nombre: en cuántas fotos y días sale y cuánto protagonismo llega a tener. */
+    private static final String MONTONES = "SELECT c.monton m, COUNT(DISTINCT c.foto) n, COUNT(DISTINCT f.fecha/86400000) d,"
+            + " MAX(c.prota) p, MAX(f.fecha) u FROM caras c JOIN fotos f ON f.id=c.foto WHERE c.persona=0 AND c.monton>0 GROUP BY c.monton";
+    // La misma regla que Reconocedor.recurrente.
+    private static final String RECURRENTE = "((n>=3 AND d>=2) OR (n>=5 AND p>=" + Reconocedor.PROTAGONISTA + "))";
+    private static final String DE_PASO = "NOT " + RECURRENTE + " AND p<" + Reconocedor.PROTAGONISTA;
 
+    /** Personas que se repiten y aún no tienen nombre. */
     int porPreguntar() {
-        return cuenta("SELECT COUNT(*) FROM (" + PREGUNTABLES + ")");
+        return cuenta("SELECT COUNT(*) FROM (" + MONTONES + ") WHERE " + RECURRENTE);
     }
 
-    /** El montón de caras sin nombre que sale en más fotos, saltando los que se han dejado para luego. */
-    synchronized Monton siguiente(Set<Long> luego) {
+    /** Caras que solo salen de fondo y no se repiten. */
+    int dePaso() {
+        return cuenta("SELECT COUNT(*) FROM (" + MONTONES + ") WHERE " + DE_PASO);
+    }
+
+    static final int RECIENTES = 0, REPETIDAS = 1, PASO = 2;
+
+    /** La siguiente cara por la que preguntar. RECIENTES: la foto más nueva hecha a alguien sin nombre. */
+    synchronized Monton siguiente(Set<Long> luego, int modo) {
+        String que = modo == REPETIDAS ? RECURRENTE + " ORDER BY n DESC" : modo == PASO ? DE_PASO + " ORDER BY n DESC, u DESC"
+                : "p>=" + Reconocedor.PROTAGONISTA + " OR " + RECURRENTE + " ORDER BY u DESC";
         Monton m = null;
-        try (Cursor c = getReadableDatabase().rawQuery(PREGUNTABLES + " ORDER BY n DESC", null)) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT m, n, d, p FROM (" + MONTONES + ") WHERE " + que, null)) {
             while (m == null && c.moveToNext()) if (!luego.contains(c.getLong(0))) {
                 m = new Monton();
                 m.id = c.getLong(0);
                 m.fotos = c.getInt(1);
+                m.dias = c.getInt(2);
+                m.recurrente = Reconocedor.recurrente(m.fotos, m.dias, c.getFloat(3));
             }
         }
         if (m == null) return null;
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT retrato FROM caras WHERE monton=? AND persona=0 ORDER BY calidad DESC LIMIT 6",
-                new String[]{Long.toString(m.id)})) {
+        String[] id = {Long.toString(m.id)};
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT retrato FROM caras WHERE monton=? AND persona=0 ORDER BY calidad DESC LIMIT 6", id)) {
             while (c.moveToNext()) m.retratos.add(c.getBlob(0));
+        }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT f.id, f.nombre, f.etag, f.fecha, f.ruta, c.x, c.y, c.w, c.h FROM caras c JOIN fotos f"
+                + " ON f.id=c.foto WHERE c.monton=? AND c.persona=0 ORDER BY c.prota>=" + Reconocedor.PROTAGONISTA + " DESC, f.fecha DESC LIMIT 1", id)) {
+            if (c.moveToFirst()) {
+                m.foto = new Graph.Item();
+                m.foto.id = c.getString(0);
+                m.foto.nombre = c.getString(1);
+                m.foto.etag = c.getString(2);
+                m.foto.fecha = c.getLong(3);
+                m.ruta = c.getString(4);
+                m.x = c.getFloat(5);
+                m.y = c.getFloat(6);
+                m.w = c.getFloat(7);
+                m.h = c.getFloat(8);
+            }
         }
         float[] v = reconocedor().centro(m.id);
         Reconocedor.Respuesta q = v == null ? null : reconocedor().quien(v);
         if (q != null && cuenta("SELECT COUNT(*) FROM noes WHERE monton=? AND persona=?", Long.toString(m.id), Long.toString(q.persona)) == 0)
             for (Persona p : personas()) if (p.id == q.persona) m.quiza = p;
         return m;
+    }
+
+    /** Caras con nombre, puestas por el usuario o reconocidas solas. */
+    int conNombre(boolean solas) {
+        return cuenta("SELECT COUNT(*) FROM caras WHERE persona>0" + (solas ? " AND segura=0" : ""));
     }
 
     synchronized void noEs(long monton, long persona) {
@@ -437,7 +487,8 @@ final class Indice extends SQLiteOpenHelper {
         if (!c.quienes.isEmpty()) {
             s.append(" AND (");
             for (int i = 0; i < c.quienes.size(); i++) s.append(i == 0 ? "" : c.juntos ? " AND " : " OR ")
-                    .append("f.id IN (SELECT foto FROM caras WHERE persona IN (").append(junta(c.quienes.get(i))).append("))");
+                    .append("f.id IN (SELECT foto FROM caras WHERE persona IN (").append(junta(c.quienes.get(i))).append(")")
+                    .append(c.protagonista ? " AND prota>=" + Reconocedor.FONDO : "").append(")");
             s.append(")");
         }
         for (String w : c.palabras) {
@@ -472,6 +523,7 @@ final class Indice extends SQLiteOpenHelper {
 
     /** Elige las mejores y guarda el álbum. Devuelve 0 si no hay fotos. */
     synchronized long crea(String nombre, Buscador.Consulta c, int n) {
+        c.protagonista = true; // Las fotos en las que solo sale de fondo no son sus mejores momentos.
         List<String> a = new ArrayList<>();
         Set<Long> s = new HashSet<>();
         for (Set<Long> x : c.quienes) s.addAll(x);

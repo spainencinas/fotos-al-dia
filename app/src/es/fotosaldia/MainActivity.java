@@ -294,8 +294,9 @@ public final class MainActivity extends Activity {
         visor.busca(frase, true);
     }
 
-    void verPersona(final long id, String nombre) {
+    void verPersona(final long id, String nombre, boolean protagonista) {
         final Buscador.Consulta c = new Buscador.Consulta();
+        c.protagonista = protagonista;
         c.quienes.add(Collections.singleton(id));
         if (visor == null) visor = new Visor(this, datos);
         visor.muestra(new Visor.Fuente() {
@@ -764,7 +765,7 @@ public final class MainActivity extends Activity {
                 c.addView(Pinta.texto(this, "Faltan muchas fotos en " + album, 17, Pinta.ERROR, true));
                 c.addView(Pinta.texto(this, (m > 0 ? "Ya no están en el móvil: " + m + ".\n" : "")
                         + (n > 0 ? "Ya no están en OneDrive: " + n + ".\n" : "")
-                        + "No las quito del móvil hasta que lo confirmes.", 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+                        + "No toco nada en el otro lado hasta que lo confirmes.", 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
                 c.addView(Pinta.boton(this, "Recuperarlas", true, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -775,7 +776,7 @@ public final class MainActivity extends Activity {
                 c.addView(Pinta.boton(this, "Las he quitado yo", false, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        pregunta("¿Quitar " + (m + n) + " fotos del móvil?", "Salen de la galería y se guardan en la papelera de OneDrive.",
+                        pregunta("¿Quitar " + (m + n) + " fotos?", "Van a la papelera de OneDrive y allí se guardan un año.",
                                 "Quitar", new Runnable() {
                                     @Override
                                     public void run() {
@@ -807,8 +808,8 @@ public final class MainActivity extends Activity {
     // --- Papelera ---
 
     private void papelera() {
-        nueva("papelera", "Papelera", "Cuando quitas una foto en OneDrive, la que había en el móvil se guarda en " + datos.papelera()
-                + ", con las mismas carpetas que en el móvil. De ahí la app no borra nunca.");
+        nueva("papelera", "Papelera", "Las fotos borradas se guardan un año en OneDrive, en " + datos.papelera()
+                + ", con las mismas carpetas que en el móvil.");
         paso("Ver la papelera de OneDrive", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -939,7 +940,8 @@ public final class MainActivity extends Activity {
         opcion("auto", "Sincronizar sola", "Cada hora y al poco de hacer una foto.", prog);
         opcion("soloCarga", "Solo cargando", "Espera a que el móvil esté enchufado.", prog);
         opcion("borrados", "Quitar de la galería lo que quites en OneDrive", "Si allí borras una foto o la cambias de carpeta, sale de este móvil.", null);
-        nota("OneDrive está protegido siempre: esta app no puede borrar nada allí. Lo que borres en el móvil se queda en su carpeta de OneDrive.");
+        nota(datos.opcion("ninos") ? "OneDrive está protegido: lo que se borre en este móvil se queda en OneDrive."
+                : "Lo que borres en Cámara y en WhatsApp pasa a la papelera de OneDrive y allí se borra al año. Lo que borres en otros álbumes se queda en OneDrive.");
         paso("Papelera", new View.OnClickListener() {
             @Override
             public void onClick(View v) {

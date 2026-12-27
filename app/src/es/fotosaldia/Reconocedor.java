@@ -19,6 +19,24 @@ final class Reconocedor {
     /** Para juntar en un mismo montón caras sin nombre. */
     static final float JUNTAS = 0.52f;
     static final int MUESTRAS = 40;
+    /** Desde aquí, la foto está hecha a esa persona. */
+    static final float PROTAGONISTA = 0.5f;
+    /** Por debajo, sale de fondo. */
+    static final float FONDO = 0.35f;
+
+    /**
+     * Cuánto protagonismo tiene una cara en su foto, de 0 a 1. alto: su altura; mayor: la de la cara más grande;
+     * cx, cy: su centro. Todo en proporción a la foto. frente y nitida, de 0 a 1.
+     */
+    static float protagonismo(float alto, float mayor, float cx, float cy, float frente, float nitida) {
+        float centro = 1 - Math.min(1, (float) Math.hypot(cx - 0.5, (cy - 0.45) * 0.8) / 0.55f);
+        return 0.35f * Math.min(1, alto / mayor) * Math.min(1, alto / 0.1f) + 0.3f * Math.min(1, alto / 0.2f) + 0.15f * centro + 0.1f * frente + 0.1f * nitida;
+    }
+
+    /** Alguien que se repite: en días distintos, o muchas veces en primer plano. Quien pasaba por allí no se repite. */
+    static boolean recurrente(int fotos, int dias, float protagonismo) {
+        return fotos >= 3 && dias >= 2 || fotos >= 5 && protagonismo >= PROTAGONISTA;
+    }
 
     static final class Respuesta {
         long persona;

@@ -111,6 +111,11 @@ final class Datos implements Motor.Eleccion {
     }
 
     @Override
+    public boolean borra(String album) {
+        return Movil.camaraOWhatsApp(album);
+    }
+
+    @Override
     public Set<String> aMano() {
         return lista("si");
     }

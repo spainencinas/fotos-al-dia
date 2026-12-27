@@ -51,6 +51,9 @@ final class Motor {
         /** Falso si el usuario aún no ha dicho ni sí ni no. */
         boolean decidido(String album);
 
+        /** Si lo que se borra en ese álbum del móvil pasa a la papelera de OneDrive. */
+        boolean borra(String album);
+
         /** Los elegidos a mano, existan o no todavía. */
         Set<String> aMano();
     }
@@ -117,11 +120,11 @@ final class Motor {
     private volatile String actual = "";
     long reciente = RECIENTE;
 
-    /** No borrar ni apartar nada en OneDrive, aunque se borre en el móvil. */
+    /** No apartar nada en OneDrive, sea del álbum que sea. Así están los móviles de los niños. */
     boolean protegida = true;
     /** Adónde van las borradas. Sin ella, a la papelera de reciclaje de OneDrive y a la del móvil. */
     Papelera papelera;
-    /** Si al borrar en un lado se borra en el otro. */
+    /** Si lo que se quita en OneDrive sale también de la galería. */
     boolean borrados = true;
     /** Lo que el usuario ha contestado a un freno: álbum en minúsculas y cuántas aceptó borrar; -1, recuperarlas. */
     Map<String, Integer> respuestas = new HashMap<>();
@@ -175,7 +178,7 @@ final class Motor {
                 if (!Movil.rutaBuena(album)) continue;
                 actual = album;
                 try {
-                    album(album, raiz, arbol);
+                    album(album, raiz, arbol, !protegida && el.borra(album));
                 } catch (Fallo f) {
                     if (f.grave) throw f;
                     apunta(album + ": " + f.getMessage());
@@ -220,7 +223,7 @@ final class Motor {
         return i.id;
     }
 
-    private void album(final String album, Graph.Item raiz, Map<String, Carpeta> arbol) throws IOException {
+    private void album(final String album, Graph.Item raiz, Map<String, Carpeta> arbol, boolean aNube) throws IOException {
         final String ak = clave(album);
         Map<String, File> l = new HashMap<>();
         Set<String> repetidas = new HashSet<>();
@@ -234,18 +237,18 @@ final class Motor {
         int faltanMovil = 0, faltanNube = 0;
         for (String k : s.keySet()) {
             if (l.containsKey(k) == r.containsKey(k)) continue;
-            if (l.containsKey(k)) faltanNube++;
-            else if (!protegida) faltanMovil++;
+            if (l.containsKey(k)) faltanNube += borrados ? 1 : 0;
+            else if (aNube) faltanMovil++;
         }
         int faltan = faltanMovil + faltanNube;
         boolean deGolpe = faltan > 10 && faltan * 5 > s.size() || faltan > 3 && faltan == s.size() || faltan > 100;
-        boolean borrar = borrados;
-        if (borrados && respuesta != null && respuesta < 0) {
+        boolean borrar = true;
+        if (respuesta != null && respuesta < 0) {
             for (String k : new ArrayList<>(s.keySet())) if (l.containsKey(k) != r.containsKey(k)) {
                 s.remove(k);
                 estado.quita(ak, k); // Sin recuerdo de que estaba, cuenta como nueva y se copia al otro lado.
             }
-        } else if (borrados && deGolpe && (respuesta == null || faltan > respuesta)) {
+        } else if (deGolpe && (respuesta == null || faltan > respuesta)) {
             borrar = false;
             Freno f = new Freno();
             f.album = album;
@@ -292,7 +295,7 @@ final class Motor {
                             sube(ak, k, f, padre, null);
                         }
                     });
-                } else if (borrar) {
+                } else if (borrar && borrados) {
                     quitas.add(new Tarea(que) {
                         @Override
                         void haz() throws IOException {
@@ -319,7 +322,7 @@ final class Motor {
                             baja(album, ak, k, i, null);
                         }
                     });
-                } else if (borrar && !protegida) {
+                } else if (borrar && aNube) {
                     quitas.add(new Tarea(que) {
                         @Override
                         void haz() throws IOException {

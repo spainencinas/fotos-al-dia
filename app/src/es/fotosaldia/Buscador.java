@@ -23,6 +23,8 @@ final class Buscador {
         final List<String> nombres = new ArrayList<>();
         /** Tienen que salir todos en la misma foto. */
         boolean juntos;
+        /** Solo fotos en las que no sale de fondo. */
+        boolean protagonista;
         /** Pide crear un álbum, no solo buscar. */
         boolean crear;
         long desde = Long.MIN_VALUE, hasta = Long.MAX_VALUE;

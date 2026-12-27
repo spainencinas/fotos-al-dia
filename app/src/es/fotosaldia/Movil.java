@@ -45,6 +45,12 @@ class Movil {
         return p > 0 && !n.startsWith(".") && TIPOS.contains(n.substring(p + 1).toLowerCase(Locale.ROOT));
     }
 
+    /** Los álbumes de la cámara y de WhatsApp: lo que se borra en ellos se aparta también en OneDrive. */
+    static boolean camaraOWhatsApp(String ruta) {
+        String r = ruta.toLowerCase(Locale.ROOT) + "/";
+        return r.startsWith("dcim/camera/") || r.contains("whatsapp");
+    }
+
     /** Una ruta que viene de OneDrive o de una copia no puede salirse de la memoria de las fotos. */
     static boolean rutaBuena(String ruta) {
         if (ruta.isEmpty() || ruta.indexOf('\\') >= 0 || ruta.indexOf('\0') >= 0) return false;

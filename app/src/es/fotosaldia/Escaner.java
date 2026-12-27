@@ -5,6 +5,9 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +31,7 @@ final class Escaner {
 
     private final Context c;
     private final Graph g;
+    private final Graph.Control control;
     private final Indice indice;
     private final Caras caras;
     private final String papelera;
@@ -53,7 +57,7 @@ final class Escaner {
             miradas.set(0);
             donde = "";
             final String red = d.red();
-            Graph g = new Graph(Graph.BASE, new Acceso(d), new Graph.Control() {
+            Graph.Control k = new Graph.Control() {
                 private long mirado;
                 private boolean vale = true;
 
@@ -66,8 +70,8 @@ final class Escaner {
                     }
                     return vale && !parar;
                 }
-            });
-            new Escaner(c, g, d).todo(d);
+            };
+            new Escaner(c, new Graph(Graph.BASE, new Acceso(d), k), k, d).todo(d);
         } catch (IOException e) {
             error = e instanceof Fallo ? e.getMessage() : e.getMessage() != null && e.getMessage().startsWith("Este móvil") ? e.getMessage()
                     : "No he podido hablar con OneDrive. Seguirá más tarde.";
@@ -80,7 +84,8 @@ final class Escaner {
         return error == null;
     }
 
-    private Escaner(Context c, Graph g, Datos d) throws IOException {
+    private Escaner(Context c, Graph g, Graph.Control k, Datos d) throws IOException {
+        control = k;
         this.c = c;
         this.g = g;
         indice = Indice.de(c);
@@ -91,7 +96,8 @@ final class Escaner {
     private void todo(Datos d) throws IOException {
         try {
             boolean alguna = false;
-            for (String r : new String[]{d.archivo(), d.carpeta()}) {
+            // Primero la de este móvil, que es pequeña y tiene lo último; después, el archivo.
+            for (String r : new String[]{d.carpeta(), d.archivo()}) {
                 if (r.isEmpty()) continue;
                 Graph.Item i = g.carpeta(r);
                 if (i == null) {
@@ -99,7 +105,10 @@ final class Escaner {
                     continue;
                 }
                 alguna = true;
-                carpeta(i, r, 0);
+                List<Pendiente> l = new ArrayList<>();
+                donde = "Mirando qué fotos hay…";
+                carpeta(i, r, 0, l);
+                mira(l);
             }
             hilos.shutdown();
             while (!hilos.awaitTermination(1, TimeUnit.SECONDS)) if (fallo != null) break;
@@ -117,31 +126,62 @@ final class Escaner {
         }
     }
 
-    private void carpeta(Graph.Item d, final String ruta, int hondo) throws IOException, InterruptedException {
+    private static final class Pendiente {
+        Graph.Item i;
+        String ruta;
+        long fecha;
+    }
+
+    /** De la más reciente a la más antigua. */
+    private void mira(List<Pendiente> l) throws IOException, InterruptedException {
+        Collections.sort(l, new Comparator<Pendiente>() {
+            @Override
+            public int compare(Pendiente a, Pendiente b) {
+                return Long.compare(b.fecha, a.fecha);
+            }
+        });
+        int n = 0;
+        for (final Pendiente p : l) {
+            if (fallo != null) throw fallo;
+            sigue();
+            donde = "Quedan " + (l.size() - n++) + " · " + p.ruta;
+            sitio.acquire();
+            hilos.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (fallo == null) foto(p.i, p.ruta);
+                    } finally {
+                        sitio.release();
+                    }
+                }
+            });
+        }
+    }
+
+    private void sigue() throws Fallo {
+        if (!control.seguir()) throw new Fallo(-1, true, "Parada. Seguirá donde iba.");
+    }
+
+    private void carpeta(Graph.Item d, String ruta, int hondo, List<Pendiente> l) throws IOException, InterruptedException {
         if ((ruta + "/").toLowerCase(Locale.ROOT).startsWith(papelera + "/") || !vistas.add(d.id) || hondo > 12) return;
-        donde = ruta;
         String sig = null;
         do {
             Graph.Pagina p = g.pagina(d, sig);
-            for (final Graph.Item i : p.items) {
+            for (Graph.Item i : p.items) {
                 if (fallo != null) throw fallo;
                 if (i.unidad != null) continue; // Compartida por otra persona: no se analiza.
                 if (i.carpeta) {
-                    carpeta(i, ruta + "/" + i.nombre, hondo + 1);
+                    carpeta(i, ruta + "/" + i.nombre, hondo + 1, l);
                     continue;
                 }
                 if (!Movil.esFoto(i.nombre) || i.media == null || esVideo(i.nombre) || indice.vista(i, ruta, vuelta)) continue;
-                sitio.acquire();
-                hilos.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            if (fallo == null) foto(i, ruta);
-                        } finally {
-                            sitio.release();
-                        }
-                    }
-                });
+                Pendiente x = new Pendiente();
+                x.i = i;
+                x.ruta = ruta;
+                x.fecha = i.hecha > 0 ? i.hecha : i.fecha;
+                i.mini = null;
+                l.add(x);
             }
             sig = p.sig;
         } while (sig != null);

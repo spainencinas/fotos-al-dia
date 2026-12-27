@@ -26,7 +26,7 @@ public final class Pruebas {
         N ruta(String r) { N x = n.get("root"); for (String p : r.split("/")) if (!p.isEmpty() && x != null) x = hijo(x.id, p); return x; }
         JSONObject j(N x) throws Exception {
             JSONObject o = new JSONObject().put("id", x.id).put("name", x.nombre).put("size", x.b == null ? 0 : x.b.length)
-                    .put("eTag", "e" + x.v).put("cTag", "c" + x.v).put("fileSystemInfo", new JSONObject().put("lastModifiedDateTime", x.fecha));
+                    .put("parentReference", new JSONObject().put("id", x.padre)).put("eTag", "e" + x.v).put("cTag", "c" + x.v).put("fileSystemInfo", new JSONObject().put("lastModifiedDateTime", x.fecha));
             if (x.b == null) o.put("folder", new JSONObject());
             else { Hash h = new Hash(); h.suma(x.b, x.b.length); o.put("file", sinHash ? new JSONObject() : new JSONObject().put("hashes", new JSONObject().put("quickXorHash", h.fin()))); }
             return o;
@@ -129,10 +129,11 @@ public final class Pruebas {
         Motor m = new Motor(g, new Movil(t.toFile()), st, (a, h, n) -> {}); m.borrados = borrados; m.respuestas = resp; m.reciente = reciente; m.protegida = prot; if (pap) m.papelera = pap(g);
         return m.sincroniza(R, new Motor.Eleccion() {
             public boolean elegido(String a) { return mano.contains(a) || nuevos && !no.contains(a); }
+            public boolean borra(String a) { return !guarda.contains(a); }
             public boolean decidido(String a) { return elegido(a) || no.contains(a); }
             public Set<String> aMano() { return mano; } });
     }
-    static boolean pap, prot; static final String P = "Imágenes/Papelera/Mis álbumes"; static Papelera pap(Graph g) { return new Papelera(g, st, st, P); }
+    static boolean pap, prot; static Set<String> guarda = new HashSet<>(); static final String P = "Imágenes/Papelera/Mis álbumes"; static Papelera pap(Graph g) { return new Papelera(g, st, st, P); }
     static void papelera() throws Exception {
         nuevo(); pap = true; for (int i = 0; i < 8; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 100 + i); va();
         Files.delete(t.resolve("DCIM/Camera/a1.jpg")); o.n.remove(nube("DCIM/Camera/a2.jpg").id); N ar = o.crea("root", "Archivo", null); nube("DCIM/Camera/a3.jpg").padre = ar.id;
@@ -141,7 +142,8 @@ public final class Pruebas {
         es(m(t).papelera().size(), 1, "solo la movida en el móvil"); es(o.borradas.size(), 0, "nada borrado del todo"); quieto("pap");
         pon("DCIM/Camera/a1.jpg", 11, 60); va(); Files.delete(t.resolve("DCIM/Camera/a1.jpg")); va(); ok(o.ruta(P + "/DCIM/Camera/a1 (2).jpg") != null, "mismo nombre dos veces");
         long h = System.currentTimeMillis(); N suelta = o.crea(o.ruta(P + "/DCIM").id, "x.jpg", by(5, 5)); es(st.fe.size(), 3, "fechas"); es(pap(g()).caduca(h), 0, "recientes"); es(st.fe.size(), 4, "la desconocida empieza a contar");
-        st.fe.put(suelta.id, h + 1000L); es(pap(g()).caduca(h + 364L * 86400000), 0, "364 días"); st.fe.put(suelta.id, h + 5L * 86400000); es(pap(g()).caduca(h + 367L * 86400000), 3, "un año"); ok(o.ruta(P + "/DCIM/x.jpg") != null, "la nueva sigue"); es(st.fe.size(), 1, "fechas limpias"); quieto("pap 2");
+        st.fe.put(suelta.id, h + 1000L); es(pap(g()).caduca(h + 364L * 86400000), 0, "364 días"); st.fe.put(suelta.id, h + 5L * 86400000); prot = true; int bo = o.borradas.size(); N fuera = o.ruta(P + "/DCIM/Camera/a2.jpg"); String pf = fuera.padre; Graph gg = g(); Graph.Item fi = gg.ficha(fuera.id); fuera.padre = ar.id; ok(!gg.borraCaducada(fi, pf) && o.n.containsKey(fuera.id), "sacada de la papelera: no se toca"); fuera.padre = pf;
+        es(pap(g()).caduca(h + 367L * 86400000), 3, "un año, aun protegida"); es(o.borradas.size(), bo + 3, "solo esas"); prot = false; ok(o.ruta(P + "/DCIM/x.jpg") != null, "la nueva sigue"); es(st.fe.size(), 1, "fechas limpias"); quieto("pap 2");
         N dn = o.ruta(P + "/DCIM/x.jpg"); Cola.Orden c = new Cola.Orden(); c.n = ++on; c.mover = true; c.nombre = "x.jpg"; c.id = dn.id; c.ruta = R + "/DCIM/Nuevo"; st.co.add(c); cola(null); r = va(); es(r.bajadas.get(), 1, "recuperar de la papelera"); ok(t.resolve("DCIM/Nuevo/x.jpg").toFile().exists(), "vuelve al móvil");
         for (N y : new ArrayList<>(o.n.values())) if (y.padre != null && y.padre.equals(nube("DCIM/Camera").id)) o.n.remove(y.id); r = va(); es(r.frenos.size(), 1, "freno con papelera");
         nuevo(); prot = true; for (int i = 0; i < 20; i++) pon("DCIM/A/a" + i + ".jpg", i, 100 + i); va(); for (int i = 0; i < 15; i++) Files.delete(t.resolve("DCIM/A/a" + i + ".jpg")); o.n.remove(nube("DCIM/A/a19.jpg").id);
@@ -213,7 +215,7 @@ public final class Pruebas {
         r = va(); es(r.frenos.get(0).faltanNube, 30, "freno nube"); es(m(t).papelera().size(), 0, "nada tirado"); resp.put("dcim/camera", 20); r = va(); es(r.frenos.size(), 1, "aceptó menos"); resp.put("dcim/camera", 30); r = va(); es(r.borradasMovil, 30, "aceptado"); es(m(t).papelera().size(), 30, "papelera 30"); resp.clear(); quieto("11");
         nuevo(); for (int i = 0; i < 5; i++) pon("DCIM/A/g" + i + ".jpg", i, 100); va(); o.n.remove(o.ruta(R).id); r = va(); ok(r.parada != null && r.parada.contains("No encuentro"), "sin carpeta"); es(new Movil(t.toFile()).fotos("DCIM/A").size(), 5, "intactas");
 
-        nuevo(); borrados = false; for (int i = 0; i < 3; i++) pon("DCIM/A/g" + i + ".jpg", i, 100); va(); Files.delete(t.resolve("DCIM/A/g0.jpg")); quieto("sin borrados"); ok(nube("DCIM/A/g0.jpg") != null, "queda en la nube");
+        nuevo(); borrados = false; guarda.add("DCIM/A"); for (int i = 0; i < 3; i++) pon("DCIM/A/g" + i + ".jpg", i, 100); va(); Files.delete(t.resolve("DCIM/A/g0.jpg")); quieto("sin borrados"); guarda.clear(); ok(nube("DCIM/A/g0.jpg") != null, "queda en la nube");
         nuevo(); for (int i = 0; i < 3; i++) { pon("DCIM/A/g" + i + ".jpg", i, 100); pon("DCIM/B/g" + i + ".jpg", i, 100); } no.add("DCIM/B"); r = va(); es(r.subidas.get(), 3, "no elegido"); // Quitar y volver a poner no borra
         no.add("DCIM/A"); va(); Files.delete(t.resolve("DCIM/A/g0.jpg")); no.clear(); r = va(); es(r.borradasNube, 0, "olvidado"); es(r.bajadas.get(), 1, "vuelve");
 
@@ -253,6 +255,10 @@ public final class Pruebas {
         List<Mejores.Candidata> l = new ArrayList<>(); Random z = new Random(4); long dia = 86400000L; for (int m = 0; m < 30; m++) for (int k = 0; k < 6; k++) { Mejores.Candidata x = new Mejores.Candidata(); x.clave = m + "-" + k; x.fecha = m * 10 * dia + k * 60000; x.dibujo = k < 3 ? m * 7919L : z.nextLong(); x.calidad = k == 1 ? 0.9f : 0.3f + k * 0.05f; l.add(x); }
         List<Mejores.Candidata> e = Mejores.elige(l, 10); es(e.size(), 10, "diez"); boolean bue = true; for (Mejores.Candidata x : e) bue &= x.clave.endsWith("-1"); ok(bue, "la mejor de cada momento"); ok(e.get(0).fecha < 40 * dia && e.get(9).fecha > 250 * dia, "repartidas");
         e = Mejores.elige(l, 60); es(e.size(), 60, "sesenta"); for (int i = 0; i < 60; i++) for (int k = 0; k < i; k++) ok(Math.abs(e.get(i).fecha - e.get(k).fecha) > dia || Long.bitCount(e.get(i).dibujo ^ e.get(k).dibujo) > 10, "sin repetidas"); es(Mejores.elige(new ArrayList<>(), 5).size(), 0, "ninguna");
+        ok(Movil.camaraOWhatsApp("DCIM/Camera") && Movil.camaraOWhatsApp("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images") && !Movil.camaraOWhatsApp("DCIM/Screenshots") && !Movil.camaraOWhatsApp("DCIM/Camera2") && !Movil.camaraOWhatsApp("Pictures/Viaje"), "cámara y WhatsApp");
+        pap = true; nuevo(); guarda.add("Pictures/Viaje"); for (int i = 0; i < 5; i++) { pon("DCIM/Camera/c" + i + ".jpg", i, 50); pon("Pictures/Viaje/v" + i + ".jpg", i, 50); } va(); Files.delete(t.resolve("DCIM/Camera/c0.jpg")); Files.delete(t.resolve("Pictures/Viaje/v0.jpg")); Motor.Resultado rs = va(); es(rs.borradasNube, 1, "solo cámara"); ok(nube("Pictures/Viaje/v0.jpg") != null && nube("DCIM/Camera/c0.jpg") == null && o.ruta(P + "/DCIM/Camera/c0.jpg") != null, "a la papelera"); quieto("por álbum"); pap = false; guarda.clear();
+        ok(Reconocedor.protagonismo(.4f, .4f, .5f, .45f, .9f, .8f) > .9f, "retrato"); ok(Reconocedor.protagonismo(.12f, .13f, .3f, .4f, .8f, .6f) >= Reconocedor.PROTAGONISTA, "foto de grupo"); ok(Reconocedor.protagonismo(.06f, .35f, .92f, .35f, .4f, .2f) < Reconocedor.FONDO, "al fondo"); ok(Reconocedor.protagonismo(.05f, .05f, .9f, .5f, .3f, .3f) < Reconocedor.PROTAGONISTA - .1f, "solo gente lejos");
+        ok(Reconocedor.recurrente(3, 2, .1f) && !Reconocedor.recurrente(4, 1, .3f) && Reconocedor.recurrente(5, 1, .6f) && !Reconocedor.recurrente(1, 1, .9f), "recurrencia");
         prot = true; nuevo(); N x = o.crea("root", "x.jpg", by(1, 5)); try { g().borra(g().ficha(x.id)); ok(false, "borró"); } catch (Fallo f) { ok(o.n.containsKey(x.id), "protegido"); } prot = false; ok(new Motor(null, null, null, null).protegida && !new Graph("", null, null).puedeBorrar, "protegido de serie");
     }
     static Movil m(Path p) { return new Movil(p.toFile()); }

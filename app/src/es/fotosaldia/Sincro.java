@@ -132,10 +132,22 @@ final class Sincro {
                 Motor m = new Motor(g, movil, mem, v);
                 m.papelera = p;
                 m.borrados = d.opcion("borrados");
+                m.protegida = d.opcion("ninos");
                 m.respuestas = respuestas(d);
                 r = m.sincroniza(d.carpeta(), d);
                 if (r.parada == null) {
                     nuevos(c, r.nuevos, true);
+                    long hoy = System.currentTimeMillis();
+                    if (!m.protegida && hoy - d.e.getLong("caducada", 0) > 24L * 3600 * 1000) {
+                        album = "Papelera";
+                        total = 0;
+                        try {
+                            p.caduca(hoy);
+                            d.e.edit().putLong("caducada", hoy).apply();
+                        } catch (IOException e) {
+                            // Se mira otra vez en la próxima.
+                        }
+                    }
                 }
             } catch (RuntimeException e) {
                 r = new Motor.Resultado();
