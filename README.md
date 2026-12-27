@@ -1,0 +1,22 @@
+# Fotos al día
+
+App Android (11 o más) que deja iguales los álbumes elegidos del móvil y una carpeta de OneDrive personal, permite archivar fotos en otras carpetas de OneDrive sin descargarlas y las busca por persona.
+
+**Descarga:** https://github.com/spainencinas/fotos-al-dia/raw/main/fotos-al-dia.apk
+
+- En OneDrive: `Fotos de móviles/<móvil>/<álbum>` y `Fotos de móviles/Papelera/<móvil>/<álbum>`.
+- La app no puede borrar nada en OneDrive (`Graph.puedeBorrar` es siempre falso; solo lo cambian las pruebas).
+- El reconocimiento de caras se hace entero en el móvil. Caras, nombres y grupos no salen de él, salvo en la copia cifrada que haga el usuario.
+- Se conecta a Microsoft (cuenta y OneDrive del usuario) y a GitHub, solo para buscar versiones nuevas. Sin servidor propio ni estadísticas.
+- Configuración y sesión (cifrada con Android Keystore) se quedan en el móvil. El identificador de Microsoft no va en el código.
+
+## Para desarrollar
+
+- Motor: `Motor.java` y `Cola.java`. Personas: `Caras.java`, `Reconocedor.java`, `Indice.java`, `Buscador.java` y `Mejores.java`.
+- Pruebas contra un OneDrive simulado: `pruebas/Pruebas.java`.
+- Compilar: `VERSION=4 ANDROID_JAR=… JAR_RECURSOS=… LLAVE=… CLAVE_LLAVE=… app/compilar.sh`. Sin lambdas.
+- Publicar: subir `fotos-al-dia.apk` y `version.txt` a `main`, con la misma llave de firma. La llave no se sube nunca.
+
+## De otros
+
+OpenCV 4.8.1 (Apache 2.0), modelo YuNet (MIT), modelo SFace (Apache 2.0) y libc++ (Apache 2.0 con excepción LLVM). Licencias en `app/terceros/licencias`.

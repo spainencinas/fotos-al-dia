@@ -1,0 +1,1534 @@
+package es.fotosaldia;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.format.DateUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Todas las pantallas: primeros pasos, inicio, álbumes, papelera y ajustes. */
+public final class MainActivity extends Activity {
+    private static final int GUARDAR = 1, ABRIR = 2, FAMILIA = 3;
+    private static final int BIO = BiometricManager.Authenticators.BIOMETRIC_STRONG
+            | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+    private static boolean abierta;
+    private static long salida;
+
+    interface Trabajo<T> {
+        T haz() throws Exception;
+
+        void listo(T t);
+    }
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private Datos datos;
+    LinearLayout caja;
+    private Personas gente;
+    private String pantalla = "";
+    private int vez; // Cada pantalla nueva sube el número: lo que llega tarde de la anterior se tira.
+    private String copiaTexto;
+    private boolean pidiendo, vista, padres;
+    private Uri entrada, archivo;
+    private String ir;
+    private Visor visor;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        datos = new Datos(this);
+        protege(getWindow());
+        if (b == null) mira(getIntent());
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        mira(i);
+        if (vista && entra()) abre(); // Android suele avisar después de onStart.
+    }
+
+    @SuppressWarnings("deprecation")
+    private void mira(Intent i) {
+        Uri u = i == null ? null : i.getData();
+        if (u != null && "fotosaldia".equals(u.getScheme())) entrada = u;
+        else if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && u != null) archivo = u;
+        else if (i != null && Intent.ACTION_SEND.equals(i.getAction())) archivo = i.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (i != null && i.hasExtra("ir")) ir = i.getStringExtra("ir");
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        vista = true;
+        if (abierta && SystemClock.elapsedRealtime() - salida > 60000) abierta = padres = false;
+        if (entra()) abre();
+        else pideHuella();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        vista = false;
+        salida = SystemClock.elapsedRealtime();
+        h.removeCallbacksAndMessages(null);
+    }
+
+    // --- Huella ---
+
+    private boolean entra() {
+        return abierta || !datos.opcion("huella") || !datos.conSesion()
+                || getSystemService(BiometricManager.class).canAuthenticate(BIO) != BiometricManager.BIOMETRIC_SUCCESS;
+    }
+
+    private void pideHuella() {
+        nueva("cerrada", "Fotos al día", null);
+        caja.addView(Pinta.boton(this, "Abrir con la huella", true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pideHuella();
+            }
+        }), Pinta.ancho(this, 24));
+        if (pidiendo) return;
+        pidiendo = true;
+        new BiometricPrompt.Builder(this).setTitle("Fotos al día").setAllowedAuthenticators(BIO).build()
+                .authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                        pidiendo = false;
+                        abierta = true;
+                        salida = SystemClock.elapsedRealtime();
+                        if (vista) abre();
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int c, CharSequence t) {
+                        pidiendo = false;
+                    }
+                });
+    }
+
+    /** Pone la pantalla que toca después de entrar o de volver a la app. */
+    private void abre() {
+        abierta = true;
+        if (entrada != null) {
+            final Uri u = entrada;
+            entrada = null;
+            termina(u);
+            return;
+        }
+        if (archivo != null) {
+            Uri u = archivo;
+            archivo = null;
+            if (pantalla.isEmpty() || pantalla.equals("cerrada")) decide();
+            leeArchivo(u);
+            return;
+        }
+        if (ir != null && Sincro.listo(datos) && !datos.opcion("ninos")) {
+            ir = null;
+            albumes();
+            return;
+        }
+        if (pantalla.isEmpty() || pantalla.equals("cerrada") || pantalla.equals("permiso") || pantalla.equals("inicio")) decide();
+        else if (pantalla.equals("ajustes")) ajustes();
+        else if (pantalla.equals("personas")) personas();
+    }
+
+    private void decide() {
+        boolean ver = datos.opcion("soloVer"), ninos = datos.opcion("ninos");
+        if (!ver && !Sincro.permiso()) permiso();
+        else if (datos.cliente().isEmpty()) cliente();
+        else if (!datos.conSesion()) cuenta(null);
+        else if (ver) {
+            fotos();
+            Actualizador.buscar(this, false);
+        } else if (datos.movil().isEmpty() || datos.e.getBoolean("confirmar", false)) nombre();
+        else if (datos.aMano().isEmpty() && !ninos) albumes();
+        else if (datos.aMano().isEmpty()) {
+            nueva("eleccion", "Falta elegir los álbumes", "Lo hace un adulto con el código de los padres.");
+            paso("Elegir álbumes", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    conPadres(new Runnable() {
+                        @Override
+                        public void run() {
+                            albumes();
+                        }
+                    });
+                }
+            }, true);
+        }
+        else {
+            Sincro.programa(this, false);
+            inicio();
+            Actualizador.buscar(this, false);
+        }
+    }
+
+    /** En modo niños, lo que cambia algo pide antes el código de los padres. */
+    private void conPadres(final Runnable r) {
+        if (!datos.opcion("ninos") || padres) {
+            r.run();
+            return;
+        }
+        final EditText e = clave("Código de los padres");
+        new AlertDialog.Builder(this).setTitle("Código de los padres").setView(conMargen(e)).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Seguir", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        final String c = e.getText().toString();
+                        fondo(new Trabajo<Boolean>() {
+                            @Override
+                            public Boolean haz() throws Exception {
+                                boolean b = datos.codigoBueno(c);
+                                if (!b) Thread.sleep(3000);
+                                return b;
+                            }
+
+                            @Override
+                            public void listo(Boolean b) {
+                                if (b) {
+                                    padres = true;
+                                    r.run();
+                                } else di("Ese no es el código");
+                            }
+                        });
+                    }
+                }).show();
+    }
+
+    void protege(android.view.Window w) {
+        if (datos.opcion("capturas")) w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        else w.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private void fotos() {
+        if (visor == null) visor = new Visor(this, datos);
+        visor.normal();
+        visor.pinta();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (pantalla.equals("cerrada")) {
+            super.onBackPressed(); // Sin huella, atrás solo sale de la app.
+            return;
+        }
+        if (pantalla.equals("fotos") && visor != null && visor.atras()) return;
+        if (pantalla.equals("persona") || pantalla.equals("quien") || pantalla.equals("creador")) {
+            personas();
+            return;
+        }
+        if (pantalla.equals("familia") || pantalla.equals("nombre") && !datos.movil().isEmpty()) {
+            ajustes();
+            return;
+        }
+        if (!pantalla.equals("inicio") && Sincro.listo(datos)) {
+            Sincro.programa(this, false);
+            inicio();
+            return;
+        }
+        if (datos.opcion("soloVer") && pantalla.equals("ajustes")) {
+            fotos();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    // --- Personas y búsquedas ---
+
+    void personas() {
+        if (gente == null) gente = new Personas(this, datos);
+        gente.pinta();
+    }
+
+    void creaDesde(String frase) {
+        if (gente == null) gente = new Personas(this, datos);
+        gente.crea(null, frase);
+    }
+
+    void busca(String frase) {
+        if (visor == null) visor = new Visor(this, datos);
+        visor.busca(frase, true);
+    }
+
+    void verPersona(final long id, String nombre) {
+        final Buscador.Consulta c = new Buscador.Consulta();
+        c.quienes.add(Collections.singleton(id));
+        if (visor == null) visor = new Visor(this, datos);
+        visor.muestra(new Visor.Fuente() {
+            @Override
+            public List<Graph.Item> dame(List<String> rutas) {
+                return Indice.de(MainActivity.this).busca(c, rutas);
+            }
+        }, nombre, id, 0, true, "");
+    }
+
+    void verAlbum(final long id, String nombre) {
+        if (visor == null) visor = new Visor(this, datos);
+        visor.muestra(new Visor.Fuente() {
+            @Override
+            public List<Graph.Item> dame(List<String> rutas) {
+                return Indice.de(MainActivity.this).album(id, rutas);
+            }
+        }, nombre, 0, id, true, "");
+    }
+
+    void buscaCaras() {
+        if (Sincro.redVale(this, datos.red())) SincroService.arranca(this, false, true);
+        else pregunta("Ahora no hay " + nombreRed(datos.red()), "Se bajan miniaturas de todas las fotos. ¿Hacerlo con la conexión que haya?", "Sí", new Runnable() {
+            @Override
+            public void run() {
+                SincroService.arranca(MainActivity.this, true, true);
+            }
+        });
+    }
+
+    /** Repite algo cada segundo mientras siga la misma pantalla. */
+    void cada(final Runnable r) {
+        final int mia = vez;
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (mia != vez || !vista) return;
+                r.run();
+                if (mia == vez) h.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
+    // --- Primeros pasos ---
+
+    private void permiso() {
+        nueva("permiso", "Permiso para tus fotos", "La app necesita leer, guardar y mover archivos en tus álbumes. "
+                + "Las fotos solo viajan entre este móvil y tu OneDrive.");
+        paso("1. Fotos y avisos", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                List<String> l = new ArrayList<>();
+                l.add(Manifest.permission.ACCESS_MEDIA_LOCATION);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    l.add(Manifest.permission.READ_MEDIA_IMAGES);
+                    l.add(Manifest.permission.READ_MEDIA_VIDEO);
+                    l.add(Manifest.permission.POST_NOTIFICATIONS);
+                } else l.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                requestPermissions(l.toArray(new String[0]), 1);
+            }
+        }, false);
+        paso("2. Acceso a todos los archivos", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (ActivityNotFoundException e) {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                }
+            }
+        }, true);
+        nota("Pulsa los dos, en orden. Si en el primero te deja elegir, da acceso a todas las fotos.");
+        restaurar();
+    }
+
+    private void restaurar() {
+        paso("Abrir una copia o un archivo de configuración", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                conPadres(new Runnable() {
+                    @Override
+                    public void run() {
+                        abreCopia();
+                    }
+                });
+            }
+        }, false);
+    }
+
+    private void cliente() {
+        nueva("cliente", "Identificador de Microsoft", "Para que tu app pueda hablar con OneDrive, Microsoft pide "
+                + "registrarla una vez. Te da un identificador que se pega aquí. Es gratis y vale para toda la familia.");
+        nota("En el registro:\n• Cuentas: solo cuentas personales.\n• Plataforma: aplicaciones móviles y de escritorio.\n"
+                + "• Dirección de vuelta (URI de redirección): " + Acceso.VUELTA);
+        paso("Copiar la dirección de vuelta", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", Acceso.VUELTA));
+                di("Copiada");
+            }
+        }, false);
+        final EditText e = Pinta.campo(this, "Id. de aplicación (cliente)");
+        e.setText(datos.cliente());
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        caja.addView(e, Pinta.ancho(this, 24));
+        paso("Seguir", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String s = e.getText().toString().trim();
+                if (!Datos.clienteBueno(s)) {
+                    di("No tiene la forma correcta: son letras y números separados por guiones");
+                    return;
+                }
+                datos.p.edit().putString("cliente", s).apply();
+                cuenta(null);
+            }
+        }, true);
+        restaurar();
+    }
+
+    private void cuenta(String error) {
+        nueva("cuenta", "Entra en tu OneDrive", "Se abre la página de Microsoft en el navegador. "
+                + "La app no ve tu contraseña, y la sesión se guarda cifrada en este móvil.");
+        if (error != null) aviso(error);
+        paso("Entrar con Microsoft", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, new Acceso(datos).entrada()));
+                } catch (Exception x) {
+                    di("No he podido abrir el navegador");
+                }
+            }
+        }, true);
+        paso("Cambiar el identificador", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cliente();
+            }
+        }, false);
+    }
+
+    private void termina(final Uri u) {
+        nueva("cuenta", "Entrando…", null);
+        fondo(new Trabajo<String>() {
+            @Override
+            public String haz() {
+                try {
+                    new Acceso(datos).vuelve(u);
+                    JSONObject j = Sincro.nube(datos).unidad();
+                    String id = j.getString("id");
+                    if (!id.equals(datos.e.getString("unidad", id))) {
+                        Indice.de(MainActivity.this).olvidaFotos();
+                        Memoria.de(MainActivity.this).olvidaCuenta(); // Otra cuenta: lo recordado no vale.
+                        datos.e.edit().remove("frenos").remove("respuestas").commit();
+                    }
+                    JSONObject o = j.optJSONObject("owner");
+                    o = o == null ? null : o.optJSONObject("user");
+                    datos.e.edit().putString("unidad", id).putString("nombre", o == null ? "" : o.optString("displayName"))
+                            .remove("parada").commit();
+                    visor = null;
+                    Visor.olvida();
+                    return null;
+                } catch (Fallo f) {
+                    return f.getMessage();
+                } catch (Exception e) {
+                    return "No he podido hablar con Microsoft. ¿Hay internet?";
+                }
+            }
+
+            @Override
+            public void listo(String error) {
+                if (error != null) cuenta(error);
+                else decide();
+            }
+        });
+    }
+
+    // --- Nombre de este móvil ---
+
+    private void nombre() {
+        nueva("nombre", "¿Qué móvil es este?", "En OneDrive tendrá su propia carpeta con este nombre, y dentro, sus álbumes.");
+        final EditText n = Pinta.campo(this, "Por ejemplo: Móvil de papá");
+        n.setText(datos.movil().isEmpty() ? Build.MODEL : datos.movil());
+        caja.addView(n, Pinta.ancho(this, 20));
+        nota("Carpeta principal en OneDrive:");
+        final EditText b = Pinta.campo(this, "Fotos de móviles");
+        b.setText(datos.base());
+        caja.addView(b, Pinta.ancho(this, 8));
+        nota("Si no existe, la app la crea.");
+        paso("Seguir", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String mo = n.getText().toString().trim(), ba = b.getText().toString().trim();
+                if (!Datos.nombreBueno(mo) || !Datos.baseBuena(ba)) {
+                    di("Ese nombre no vale. No uses / \\ : * ? \" < > |");
+                    return;
+                }
+                if (Sincro.enMarcha()) {
+                    di("Espera a que termine la sincronización");
+                    return;
+                }
+                fondo(new Trabajo<Boolean>() {
+                    @Override
+                    public Boolean haz() throws Exception {
+                        return Sincro.nube(datos).carpeta(ba + "/" + mo) != null;
+                    }
+
+                    @Override
+                    public void listo(Boolean hay) {
+                        final Runnable r = new Runnable() {
+                            @Override
+                            public void run() {
+                                ponNombre(mo, ba);
+                            }
+                        };
+                        if (hay && !(ba + "/" + mo).equals(datos.e.getString("puesta", ""))) pregunta("Esa carpeta ya existe", "¿«" + mo + "» es de este mismo móvil? Si es de otro, "
+                                + "cancela y pon otro nombre: las fotos de los dos se mezclarían.", "Es de este", r);
+                        else r.run();
+                    }
+                });
+            }
+        }, true);
+        if (!datos.conSesion()) paso("Entrar otra vez", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cuenta(null);
+            }
+        }, false);
+    }
+
+    private void ponNombre(String mo, String ba) {
+        String c = ba + "/" + mo;
+        if (!c.equals(datos.e.getString("puesta", ""))) {
+            Memoria.de(this).olvidaTodo();
+            datos.e.edit().remove("frenos").remove("respuestas").commit();
+        }
+        datos.p.edit().putString("movil", mo).putString("base", ba).commit();
+        datos.e.edit().putString("puesta", c).remove("confirmar").commit();
+        visor = null;
+        decide();
+    }
+
+    // --- Álbumes ---
+
+    private void albumes() {
+        final boolean primera = datos.aMano().isEmpty();
+        nueva("albumes", "Álbumes", primera ? "Marca los álbumes del móvil que quieres tener iguales en OneDrive."
+                : "Los que se sincronizan quedan iguales en el móvil y en OneDrive.");
+        final TextView t = nota("Buscando álbumes…");
+        fondo(new Trabajo<Map<String, Integer>>() {
+            private List<String> nuevos;
+
+            @Override
+            public Map<String, Integer> haz() {
+                Map<String, Integer> m = Sincro.movil(MainActivity.this).albumes();
+                nuevos = Sincro.nuevos(MainActivity.this, null, false);
+                for (String a : datos.aMano()) if (!m.containsKey(a)) m.put(a, 0);
+                for (String a : nuevos) if (!m.containsKey(a)) m.put(a, 0);
+                for (String a : Sincro.lista(datos, "nube_nuevos")) if (!m.containsKey(a)) m.put(a, 0);
+                return m;
+            }
+
+            @Override
+            public void listo(final Map<String, Integer> m) {
+                caja.removeView(t);
+                if (m.isEmpty()) nota("No hay ningún álbum con fotos.");
+                List<String> si = new ArrayList<>(), no = new ArrayList<>();
+                for (String a : m.keySet()) if (!nuevos.contains(a)) (datos.elegido(a) ? si : no).add(a);
+                Comparator<String> porFotos = new Comparator<String>() {
+                    @Override
+                    public int compare(String a, String b) {
+                        return m.get(b) - m.get(a);
+                    }
+                };
+                Collections.sort(si, porFotos);
+                Collections.sort(no, porFotos);
+                if (!nuevos.isEmpty()) {
+                    apartado("Nuevos, por decidir");
+                    for (String a : nuevos) nuevo(a, m.get(a));
+                }
+                final List<Switch> todos = new ArrayList<>();
+                if (!si.isEmpty()) apartado("Se sincronizan");
+                for (String a : si) album(a, m.get(a));
+                if (!no.isEmpty() && !primera) apartado("No se sincronizan");
+                for (String a : no) todos.add(album(a, m.get(a)));
+                if (primera && !no.isEmpty()) paso("Marcar todos", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        for (Switch s : todos) s.setChecked(true);
+                    }
+                }, false);
+                paso("Listo", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (datos.aMano().isEmpty()) {
+                            di("Marca al menos un álbum");
+                            return;
+                        }
+                        // Lo que se ha visto y no se ha marcado es que no; los que salgan después, se preguntan.
+                        if (primera) for (String a : m.keySet()) if (!datos.elegido(a)) datos.elige(a, false);
+                        Sincro.programa(MainActivity.this, false);
+                        Sincro.pronto(MainActivity.this);
+                        inicio();
+                    }
+                }, true);
+            }
+        });
+    }
+
+    void apartado(String t) {
+        caja.addView(Pinta.texto(this, t, 19, Pinta.ACENTO, true), Pinta.ancho(this, 26));
+    }
+
+    private static String detalle(String a, int n) {
+        return a + "\n" + (n == 0 ? "Está en OneDrive" : n == 1 ? "1 foto" : n + " fotos");
+    }
+
+    private Switch album(final String a, int n) {
+        return interruptor(a.substring(a.lastIndexOf('/') + 1), detalle(a, n), datos.elegido(a), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                datos.elige(a, v);
+            }
+        });
+    }
+
+    private void nuevo(final String a, int n) {
+        LinearLayout c = tarjeta();
+        c.addView(Pinta.texto(this, a.substring(a.lastIndexOf('/') + 1), 17, Pinta.TEXTO, true));
+        c.addView(Pinta.texto(this, detalle(a, n), 14, Pinta.SUAVE, false));
+        LinearLayout f = new LinearLayout(this);
+        for (final boolean si : new boolean[]{true, false}) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            if (!si) p.leftMargin = Pinta.dp(this, 10);
+            f.addView(Pinta.boton(this, si ? "Sincronizar" : "No", si, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    datos.elige(a, si);
+                    if (si) Sincro.pronto(MainActivity.this);
+                    albumes();
+                }
+            }), p);
+        }
+        c.addView(f, Pinta.ancho(this, 12));
+    }
+
+    // --- Inicio ---
+
+    static String progreso() {
+        if (Sincro.album.isEmpty()) return "Mirando qué ha cambiado…";
+        String a = Sincro.album.substring(Sincro.album.lastIndexOf('/') + 1);
+        return Sincro.total == 0 ? a : a + ": " + Sincro.hechas + " de " + Sincro.total;
+    }
+
+    private void inicio() {
+        nueva("inicio", "Fotos al día", null);
+        final boolean marcha = Sincro.enMarcha();
+        LinearLayout c = tarjeta();
+        String parada = datos.e.getString("parada", null);
+        long ultima = datos.e.getLong("ultima", 0);
+        final TextView t = Pinta.texto(this, marcha ? progreso() : ultima == 0 ? "Aún no se ha sincronizado"
+                : parada != null ? "Sin terminar" : "Todo al día", 20, Pinta.TEXTO, true);
+        c.addView(t);
+        if (!marcha && parada != null) c.addView(Pinta.texto(this, parada, 15, Pinta.ERROR, false), Pinta.ancho(this, 6));
+        if (!marcha && ultima > 0) c.addView(Pinta.texto(this, "Última vez: " + DateUtils.getRelativeTimeSpanString(ultima,
+                System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + "\n" + datos.e.getString("resumen", ""),
+                15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+        c.addView(Pinta.texto(this, "Cuenta: " + datos.e.getString("nombre", "") + "\nCarpeta: " + datos.carpeta() + "\nFotos iguales en los dos sitios: "
+                + Memoria.de(this).cuantas(), 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+
+        final boolean ninos = datos.opcion("ninos");
+        if (!marcha && !ninos) frenos();
+        if (!ninos) {
+            int nuevos = Sincro.lista(datos, "nuevos").size();
+            if (nuevos > 0) fila(nuevos == 1 ? "Hay 1 álbum nuevo" : "Hay " + nuevos + " álbumes nuevos", "Toca para decidir si se sincronizan.", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    albumes();
+                }
+            });
+            cola();
+        }
+        if (!datos.conSesion()) paso("Entrar otra vez en la cuenta", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cuenta(null);
+            }
+        }, true);
+        else paso(marcha ? "Parar" : "Sincronizar ahora", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (Sincro.enMarcha()) {
+                    Sincro.parar = true;
+                    di("Parando…");
+                } else sincroniza();
+            }
+        }, !marcha);
+        if (!marcha) problemas();
+        final int mia = vez;
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (mia != vez || !vista) return;
+                if (Sincro.enMarcha() != marcha) {
+                    inicio();
+                    return;
+                }
+                if (marcha) t.setText(progreso());
+                h.postDelayed(this, 700);
+            }
+        }, 700);
+    }
+
+    private void cola() {
+        int n = Memoria.de(this).ordenes().size();
+        final List<Cola.Orden> mal = Memoria.de(this).fallidas();
+        if (n > 0) nota("Fotos por mover de carpeta: " + n + (Sincro.redVale(this, datos.red()) ? "." : ". Esperan a que haya " + nombreRed(datos.red()) + "."));
+        if (mal.isEmpty()) return;
+        LinearLayout c = tarjeta();
+        c.addView(Pinta.texto(this, "Fotos que no se han podido mover: " + mal.size(), 17, Pinta.ERROR, true));
+        c.addView(Pinta.texto(this, mal.get(0).nombre + ": " + mal.get(0).error, 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+        c.addView(Pinta.boton(this, "Probar otra vez", true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Memoria.de(MainActivity.this).reintenta();
+                Sincro.cola(MainActivity.this);
+                inicio();
+            }
+        }), Pinta.ancho(this, 12));
+        c.addView(Pinta.boton(this, "Dejarlas donde están", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Memoria.de(MainActivity.this).descarta();
+                inicio();
+            }
+        }), Pinta.ancho(this, 8));
+    }
+
+    static String nombreRed(String r) {
+        return r.equals("wifi") ? "wifi" : r.equals("datos") ? "datos móviles" : "conexión";
+    }
+
+    private void sincroniza() {
+        if (!Sincro.redVale(this, datos.red())) {
+            pregunta("Ahora no hay " + nombreRed(datos.red()), "¿Sincronizar esta vez con la conexión que haya?", "Sincronizar", new Runnable() {
+                @Override
+                public void run() {
+                    SincroService.arranca(MainActivity.this, true, false);
+                }
+            });
+            return;
+        }
+        SincroService.arranca(this, false, false);
+    }
+
+    private void frenos() {
+        try {
+            JSONArray a = new JSONArray(datos.e.getString("frenos", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.getJSONObject(i);
+                final String album = j.getString("album");
+                final int m = j.getInt("movil"), n = j.getInt("nube");
+                LinearLayout c = tarjeta();
+                c.addView(Pinta.texto(this, "Faltan muchas fotos en " + album, 17, Pinta.ERROR, true));
+                c.addView(Pinta.texto(this, (m > 0 ? "Ya no están en el móvil: " + m + ".\n" : "")
+                        + (n > 0 ? "Ya no están en OneDrive: " + n + ".\n" : "")
+                        + "No las quito del móvil hasta que lo confirmes.", 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+                c.addView(Pinta.boton(this, "Recuperarlas", true, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Sincro.responde(datos, album, -1);
+                        sincroniza();
+                    }
+                }), Pinta.ancho(this, 12));
+                c.addView(Pinta.boton(this, "Las he quitado yo", false, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pregunta("¿Quitar " + (m + n) + " fotos del móvil?", "Salen de la galería y se guardan en la papelera de OneDrive.",
+                                "Quitar", new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        Sincro.responde(datos, album, m + n);
+                                        sincroniza();
+                                    }
+                                });
+                    }
+                }), Pinta.ancho(this, 8));
+            }
+        } catch (JSONException e) {
+            datos.e.edit().remove("frenos").apply();
+        }
+    }
+
+    private void problemas() {
+        try {
+            JSONArray a = new JSONArray(datos.e.getString("problemas", "[]"));
+            if (a.length() == 0) return;
+            StringBuilder s = new StringBuilder("Sin copiar esta vez:");
+            for (int i = 0; i < Math.min(8, a.length()); i++) s.append("\n• ").append(a.getString(i));
+            if (a.length() > 8) s.append("\n… y más");
+            nota(s.toString());
+        } catch (JSONException e) {
+            datos.e.edit().remove("problemas").apply();
+        }
+    }
+
+    // --- Papelera ---
+
+    private void papelera() {
+        nueva("papelera", "Papelera", "Cuando quitas una foto en OneDrive, la que había en el móvil se guarda en " + datos.papelera()
+                + ", con las mismas carpetas que en el móvil. De ahí la app no borra nunca.");
+        paso("Ver la papelera de OneDrive", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                visor = new Visor(MainActivity.this, datos);
+                visor.aPapelera();
+                visor.pinta();
+            }
+        }, true);
+        apartado("En el móvil");
+        nota("Fotos que has movido a otra carpeta de OneDrive, y versiones anteriores de las que han cambiado. Se quedan 30 días.");
+        final TextView t = nota("Mirando…");
+        final Movil m = Sincro.movil(this);
+        fondo(new Trabajo<List<Movil.Tirada>>() {
+            @Override
+            public List<Movil.Tirada> haz() {
+                return m.papelera();
+            }
+
+            @Override
+            public void listo(final List<Movil.Tirada> l) {
+                t.setText(l.isEmpty() ? "Está vacía." : l.size() == 1 ? "1 foto" : l.size() + " fotos");
+                if (l.isEmpty()) return;
+                paso("Recuperar todas", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        recupera(m, l);
+                    }
+                }, false);
+                paso("Vaciar", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pregunta("¿Vaciar la papelera?", "Estas fotos se borran del móvil para siempre.", "Vaciar", new Runnable() {
+                            @Override
+                            public void run() {
+                                fondo(new Trabajo<Void>() {
+                                    @Override
+                                    public Void haz() {
+                                        for (Movil.Tirada x : l) m.quita(x);
+                                        return null;
+                                    }
+
+                                    @Override
+                                    public void listo(Void v) {
+                                        papelera();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }, false);
+                for (final Movil.Tirada x : l.subList(0, Math.min(200, l.size())))
+                    fila(new File(x.ruta).getName(), x.ruta + "\n" + DateUtils.getRelativeTimeSpanString(x.cuando)
+                            + " · Toca para recuperarla", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            recupera(m, Collections.singletonList(x));
+                        }
+                    });
+            }
+        });
+    }
+
+    private void recupera(final Movil m, final List<Movil.Tirada> l) {
+        fondo(new Trabajo<Integer>() {
+            @Override
+            public Integer haz() {
+                int mal = 0;
+                for (Movil.Tirada x : l) try {
+                    m.recupera(x);
+                } catch (IOException e) {
+                    mal++;
+                }
+                return mal;
+            }
+
+            @Override
+            public void listo(Integer mal) {
+                di(mal == 0 ? "Recuperado. En la próxima sincronización vuelve a OneDrive" : "No se han podido recuperar " + mal);
+                papelera();
+            }
+        });
+    }
+
+    // --- Ajustes y copia ---
+
+    private void ajustes() {
+        conPadres(new Runnable() {
+            @Override
+            public void run() {
+                verAjustes();
+            }
+        });
+    }
+
+    private void verAjustes() {
+        nueva("ajustes", "Ajustes", null);
+        final boolean ver = datos.opcion("soloVer");
+        Runnable prog = new Runnable() {
+            @Override
+            public void run() {
+                Sincro.programa(MainActivity.this, true);
+            }
+        };
+        if (!ver) {
+            apartado("Conexión");
+            LinearLayout f = new LinearLayout(this);
+            final String[][] redes = {{"wifi", "Solo wifi"}, {"datos", "Solo datos"}, {"ambas", "Ambas"}};
+            for (int i = 0; i < 3; i++) {
+                final String red = redes[i][0];
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+                if (i > 0) p.leftMargin = Pinta.dp(this, 8);
+                TextView b = Pinta.boton(this, redes[i][1], red.equals(datos.red()), new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        datos.p.edit().putString("red", red).commit();
+                        Sincro.programa(MainActivity.this, true);
+                        verAjustes();
+                    }
+                });
+                b.setTextSize(15);
+                b.setPadding(4, 0, 4, 0);
+                f.addView(b, p);
+            }
+            caja.addView(f, Pinta.ancho(this, 12));
+            apartado("Sincronización");
+        }
+        if (!ver) {
+        opcion("auto", "Sincronizar sola", "Cada hora y al poco de hacer una foto.", prog);
+        opcion("soloCarga", "Solo cargando", "Espera a que el móvil esté enchufado.", prog);
+        opcion("borrados", "Quitar de la galería lo que quites en OneDrive", "Si allí borras una foto o la cambias de carpeta, sale de este móvil.", null);
+        nota("OneDrive está protegido siempre: esta app no puede borrar nada allí. Lo que borres en el móvil se queda en su carpeta de OneDrive.");
+        paso("Papelera", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                papelera();
+            }
+        }, false);
+        }
+        apartado("Seguridad");
+        opcion("huella", "Pedir la huella", "Al abrir esta app.", null);
+        if (datos.opcion("caras") && !datos.opcion("ninos")) paso("Borrar todo lo reconocido", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pregunta("¿Borrar caras y personas?", "Se borran de este móvil las caras, los nombres y los álbumes creados, y se apaga el reconocimiento. Las fotos no se tocan.", "Borrar", new Runnable() {
+                    @Override
+                    public void run() {
+                        Escaner.parar = true;
+                        datos.opcion("caras", false);
+                        fondo(new Trabajo<Void>() {
+                            @Override
+                            public Void haz() throws Exception {
+                                for (int i = 0; i < 100 && Escaner.enMarcha(); i++) Thread.sleep(200);
+                                Indice.de(MainActivity.this).borraTodo();
+                                return null;
+                            }
+
+                            @Override
+                            public void listo(Void v) {
+                                gente = null;
+                                visor = null;
+                                verAjustes();
+                            }
+                        });
+                    }
+                });
+            }
+        }, false);
+        opcion("capturas", "Permitir capturas de pantalla", "Dentro de esta app.", new Runnable() {
+            @Override
+            public void run() {
+                protege(getWindow());
+            }
+        });
+        if (!ver && !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
+            paso("Permitir que trabaje en segundo plano", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (ActivityNotFoundException e) {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    }
+                }
+            }, false);
+
+        apartado("Copia de la configuración");
+        nota("Guárdala fuera del móvil, por ejemplo en OneDrive, para tenerla si lo restauras. Lleva el identificador, las carpetas, los álbumes, los ajustes y las personas con sus grupos. Va cifrada con una contraseña que eliges tú. "
+                + "No lleva fotos ni la sesión: al restaurarla hay que volver a entrar en la cuenta.");
+        paso("Hacer una copia", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                haceCopia();
+            }
+        }, false);
+        restaurar();
+
+        if (!datos.opcion("ninos")) {
+            apartado("Familia");
+            nota("Crea un archivo para el móvil de otra persona. Al abrirlo con la app instalada, queda configurada.");
+            paso("Preparar el móvil de un familiar", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    familia();
+                }
+            }, false);
+        } else {
+        if (!ver) paso("Elegir álbumes", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                albumes();
+            }
+        }, false);
+        paso("Quitar el modo niños", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pregunta("¿Quitar el modo niños?", "Desde este móvil se podrán mover fotos y cambiar los ajustes. Hay que volver a entrar en la cuenta.", "Quitar", new Runnable() {
+                    @Override
+                    public void run() {
+                        datos.p.edit().putBoolean("ninos", false).putBoolean("soloVer", false).putString("codigo", "").commit();
+                        visor = null;
+                        fueraSesion();
+                    }
+                });
+            }
+        }, false);
+        }
+        apartado("Cuenta y versión");
+        nota("Cuenta: " + datos.e.getString("nombre", "") + (ver ? "" : "\nCarpeta: OneDrive/" + datos.carpeta()));
+        if (!ver) paso("Cambiar el nombre o la carpeta", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                nombre();
+            }
+        }, false);
+        paso("Cerrar la sesión", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pregunta("¿Cerrar la sesión?", "Las fotos se quedan como están en los dos sitios.", "Cerrar", new Runnable() {
+                    @Override
+                    public void run() {
+                        fueraSesion();
+                    }
+                });
+            }
+        }, false);
+        fila("Versión " + Actualizador.instalada(this), "Se actualiza sola al abrirla. Toca para buscar ahora.", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Actualizador.buscar(MainActivity.this, true);
+            }
+        });
+    }
+
+    private void fueraSesion() {
+        Sincro.parar = true;
+        fondo(new Trabajo<Void>() {
+            @Override
+            public Void haz() throws Exception {
+                new Acceso(datos).sal();
+                return null;
+            }
+
+            @Override
+            public void listo(Void v) {
+                visor = null;
+                Visor.olvida();
+                Sincro.programa(MainActivity.this, false);
+                cuenta(null);
+            }
+        });
+    }
+
+    // --- Archivo para la familia ---
+
+    private void familia() {
+        nueva("familia", "Móvil de un familiar", "Elige cómo quedará. Cada persona entra luego con su propia cuenta de Microsoft.");
+        nota("Nombre del móvil:");
+        final EditText n = Pinta.campo(this, "Por ejemplo: Móvil de Ana");
+        caja.addView(n, Pinta.ancho(this, 8));
+        nota("Carpeta de su OneDrive donde irán sus fotos:");
+        final EditText b = Pinta.campo(this, "Fotos de móviles");
+        b.setText(datos.base());
+        caja.addView(b, Pinta.ancho(this, 8));
+        nota("Carpeta por la que empieza el visor (opcional). En modo niños no se puede salir de ella:");
+        final EditText ver = Pinta.campo(this, "Por ejemplo: Fotos familia");
+        caja.addView(ver, Pinta.ancho(this, 8));
+        final String[] red = {"wifi"};
+        interruptor("Usar también datos", "Apagado, solo con wifi.", false, new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton x, boolean v) {
+                red[0] = v ? "ambas" : "wifi";
+            }
+        });
+        final EditText c = clave("Código de los padres (6 o más)");
+        final Switch[] s = new Switch[2];
+        s[0] = interruptor("Modo niños", "Las fotos de OneDrive solo se ven: ni borrar, ni mover, ni compartir. Los ajustes piden el código.", false, new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton x, boolean v) {
+                c.setVisibility(v ? View.VISIBLE : View.GONE);
+                ((View) s[1].getParent()).setVisibility(v ? View.VISIBLE : View.GONE);
+            }
+        });
+        s[1] = interruptor("Solo ver", "Tampoco se suben las fotos de su móvil. La app pide a Microsoft permiso solo de lectura.", true, null);
+        ((View) s[1].getParent()).setVisibility(View.GONE);
+        c.setVisibility(View.GONE);
+        caja.addView(c, Pinta.ancho(this, 16));
+        paso("Crear el archivo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String mo = n.getText().toString().trim(), ba = b.getText().toString().trim(), ve = ver.getText().toString().trim(),
+                        co = c.getText().toString();
+                final boolean ninos = s[0].isChecked(), solo = ninos && s[1].isChecked();
+                if (!Datos.nombreBueno(mo) || !Datos.baseBuena(ba) || !ve.isEmpty() && !Datos.baseBuena(ve)) {
+                    di("Revisa los nombres: falta alguno o lleva signos que no valen");
+                    return;
+                }
+                if (ninos && co.length() < 6) {
+                    di("El código tiene que tener 6 letras o números, o más");
+                    return;
+                }
+                fondo(new Trabajo<String>() {
+                    @Override
+                    public String haz() throws Exception {
+                        return datos.paraFamilia(mo, ba, red[0], ve, ninos, solo, ninos ? co : null);
+                    }
+
+                    @Override
+                    public void listo(String t) {
+                        copiaTexto = t;
+                        archivo(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, mo + ".fotosaldia"), FAMILIA);
+                    }
+                });
+            }
+        }, true);
+    }
+
+    private void comparte(final Uri u) {
+        pregunta("Archivo creado", "Instala antes la app en el otro móvil y abre allí este archivo.", "Enviar", new Runnable() {
+            @Override
+            public void run() {
+                Intent i = new Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, u)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.setClipData(ClipData.newRawUri("", u));
+                startActivity(Intent.createChooser(i, "Enviar el archivo"));
+            }
+        });
+    }
+
+    private void haceCopia() {
+        final EditText a = clave("Contraseña (8 letras o más)"), b = clave("Otra vez");
+        LinearLayout l = Pinta.columna(this);
+        int m = Pinta.dp(this, 20);
+        l.setPadding(m, m / 2, m, 0);
+        l.addView(a, Pinta.ancho(this, 0));
+        l.addView(b, Pinta.ancho(this, 10));
+        new AlertDialog.Builder(this).setTitle("Contraseña de la copia")
+                .setMessage("Si la olvidas, la copia no se puede abrir.").setView(l).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Guardar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        final String c = a.getText().toString();
+                        if (c.length() < 8 || !c.equals(b.getText().toString())) {
+                            di(c.length() < 8 ? "Tiene que tener 8 letras o más" : "No son iguales");
+                            haceCopia();
+                            return;
+                        }
+                        fondo(new Trabajo<String>() {
+                            @Override
+                            public String haz() throws Exception {
+                                JSONObject j = new JSONObject(datos.exporta());
+                                if (datos.opcion("caras")) j.put("personas", Indice.de(MainActivity.this).exporta());
+                                return Copia.cierra(j.toString(), c.toCharArray());
+                            }
+
+                            @Override
+                            public void listo(String t) {
+                                copiaTexto = t;
+                                archivo(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "fotos-al-dia.copia"), GUARDAR);
+                            }
+                        });
+                    }
+                }).show();
+    }
+
+    private void abreCopia() {
+        archivo(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), ABRIR);
+    }
+
+    private void archivo(Intent i, int que) {
+        try {
+            startActivityForResult(i, que);
+        } catch (ActivityNotFoundException e) {
+            di("Este móvil no tiene selector de archivos");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(final int que, int r, Intent i) {
+        super.onActivityResult(que, r, i);
+        final Uri u = i == null ? null : i.getData();
+        if (r != RESULT_OK || u == null) return;
+        if (que == GUARDAR || que == FAMILIA) {
+            final String t = copiaTexto;
+            copiaTexto = null;
+            if (t == null) {
+                di("No se ha guardado. Prueba otra vez");
+                return;
+            }
+            fondo(new Trabajo<Void>() {
+                @Override
+                public Void haz() throws Exception {
+                    try (OutputStream s = getContentResolver().openOutputStream(u, "wt")) {
+                        s.write(t.getBytes("UTF-8"));
+                    }
+                    return null;
+                }
+
+                @Override
+                public void listo(Void v) {
+                    if (que == FAMILIA) comparte(u);
+                    else di("Copia guardada");
+                }
+            });
+        } else if (que == ABRIR) leeArchivo(u);
+    }
+
+    /** Una copia cifrada o un archivo de familia: se mira cuál es, se pregunta y se aplica. */
+    private void leeArchivo(final Uri u) {
+        fondo(new Trabajo<String>() {
+            @Override
+            public String haz() throws Exception {
+                ByteArrayOutputStream s = new ByteArrayOutputStream();
+                try (InputStream e = getContentResolver().openInputStream(u)) {
+                    byte[] b = new byte[8192];
+                    int n;
+                    while ((n = e.read(b)) > 0) {
+                        s.write(b, 0, n);
+                        if (s.size() > 2000000) break;
+                    }
+                }
+                String t = s.toString("UTF-8");
+                if (!t.startsWith(Copia.MARCA) && !t.startsWith(Datos.FAMILIA)) throw new IOException("Ese archivo no es de esta app.");
+                return t;
+            }
+
+            @Override
+            public void listo(final String t) {
+                conPadres(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (t.startsWith(Copia.MARCA)) pideClave(t);
+                        else confirmaFamilia(t.substring(Datos.FAMILIA.length()));
+                    }
+                });
+            }
+        });
+    }
+
+    private void confirmaFamilia(final String t) {
+        String m;
+        try {
+            JSONObject j = new JSONObject(t);
+            boolean n = j.optBoolean("ninos"), v = j.optBoolean("soloVer");
+            m = "Móvil: " + j.getString("movil") + (v ? "" : "\nCarpeta en OneDrive: " + j.getString("base"))
+                    + "\nModo: " + (v ? "solo ver fotos" : n ? "niños" : "completo")
+                    + "\n\nSustituye la configuración de ahora. Ábrelo solo si te lo ha enviado alguien de tu familia.";
+        } catch (JSONException e) {
+            di("El archivo está dañado");
+            return;
+        }
+        pregunta("¿Configurar este móvil?", m, "Configurar", new Runnable() {
+            @Override
+            public void run() {
+                aplica(t, null, false);
+            }
+        });
+    }
+
+    private void pideClave(final String t) {
+        final EditText e = clave("Contraseña");
+        new AlertDialog.Builder(this).setTitle("Restaurar la copia").setMessage("Sustituye la configuración de ahora.")
+                .setView(conMargen(e)).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Restaurar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        aplica(t, e.getText().toString(), true);
+                    }
+                }).show();
+    }
+
+    private void aplica(final String t, final String clave, final boolean confirmar) {
+        if (Sincro.enMarcha()) {
+            di("Espera a que termine la sincronización");
+            return;
+        }
+        fondo(new Trabajo<Void>() {
+            @Override
+            public Void haz() throws Exception {
+                String limpio = clave == null ? t : Copia.abre(t, clave.toCharArray());
+                Escaner.parar = true;
+                for (int i = 0; i < 100 && Escaner.enMarcha(); i++) Thread.sleep(200);
+                datos.importa(limpio);
+                JSONObject gente = clave == null ? null : new JSONObject(limpio).optJSONObject("personas");
+                if (gente != null) Indice.de(MainActivity.this).importa(gente);
+                Memoria.de(MainActivity.this).olvidaTodo(); // Empareja de nuevo sin borrar ni repetir nada.
+                // Tras restaurar se confirma el nombre, por si la copia es de otro móvil.
+                datos.e.edit().remove("frenos").remove("respuestas").remove("nuevos").remove("nube_nuevos").remove("avisados")
+                        .remove("puesta").putBoolean("confirmar", confirmar && !datos.opcion("soloVer")).commit();
+                new Acceso(datos).sal(); // Los permisos pueden ser otros: hay que entrar de nuevo.
+                return null;
+            }
+
+            @Override
+            public void listo(Void v) {
+                padres = false;
+                gente = null;
+                visor = null;
+                Visor.olvida();
+                protege(getWindow());
+                Sincro.programa(MainActivity.this, false);
+                di("Configuración aplicada");
+                decide();
+            }
+        });
+    }
+
+    View conMargen(View v) {
+        LinearLayout l = Pinta.columna(this);
+        int m = Pinta.dp(this, 20);
+        l.setPadding(m, m / 2, m, 0);
+        l.addView(v, Pinta.ancho(this, 0));
+        return l;
+    }
+
+    private EditText clave(String pista) {
+        EditText e = Pinta.campo(this, pista);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        return e;
+    }
+
+    // --- Piezas ---
+
+    /** Pantalla vacía con las pestañas abajo. */
+    LinearLayout libre(String cual) {
+        pantalla = cual;
+        if (cual.equals("inicio") || cual.equals("fotos")) padres = false; // Al salir de los ajustes se vuelve a pedir el código.
+        vez++;
+        h.removeCallbacksAndMessages(null);
+        LinearLayout todo = Pinta.columna(this), c = Pinta.columna(this);
+        todo.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        boolean ver = datos.opcion("soloVer") && datos.conSesion();
+        if ((Sincro.listo(datos) || ver) && "inicio albumes fotos papelera ajustes personas persona quien creador".contains(cual)) {
+            LinearLayout b = new LinearLayout(this);
+            b.setBackgroundColor(Pinta.TARJETA);
+            if (!ver) pestana(b, "Inicio", cual.equals("inicio"), new Runnable() {
+                @Override
+                public void run() {
+                    inicio();
+                }
+            });
+            if (!datos.opcion("ninos")) pestana(b, "Álbumes", cual.equals("albumes"), new Runnable() {
+                @Override
+                public void run() {
+                    albumes();
+                }
+            });
+            pestana(b, "Fotos", cual.equals("fotos"), new Runnable() {
+                @Override
+                public void run() {
+                    fotos();
+                }
+            });
+            if (!datos.opcion("ninos")) pestana(b, "Personas", "personas persona quien creador".contains(cual), new Runnable() {
+                @Override
+                public void run() {
+                    personas();
+                }
+            });
+            pestana(b, "Ajustes", cual.equals("ajustes") || cual.equals("papelera"), new Runnable() {
+                @Override
+                public void run() {
+                    ajustes();
+                }
+            });
+            todo.addView(b);
+        }
+        Pinta.poner(this, todo);
+        return c;
+    }
+
+    private void pestana(LinearLayout b, String t, boolean esta, final Runnable r) {
+        TextView v = Pinta.texto(this, t, 13, esta ? Pinta.ACENTO : Pinta.SUAVE, true);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(Pinta.dp(this, 56));
+        v.setSelected(esta);
+        v.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View x) {
+                r.run();
+            }
+        });
+        b.addView(v, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    }
+
+    void nueva(String cual, String titulo, String texto) {
+        LinearLayout c = libre(cual);
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(true);
+        caja = Pinta.columna(this);
+        int m = Pinta.dp(this, 20);
+        caja.setPadding(m, m, m, m * 2);
+        caja.addView(Pinta.texto(this, titulo, 28, Pinta.TEXTO, true));
+        if (texto != null) nota(texto);
+        s.addView(caja);
+        c.addView(s, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    TextView nota(String t) {
+        TextView v = Pinta.texto(this, t, 15, Pinta.SUAVE, false);
+        caja.addView(v, Pinta.ancho(this, 16));
+        return v;
+    }
+
+    private void aviso(String t) {
+        nota(t).setTextColor(Pinta.ERROR);
+    }
+
+    void paso(String t, View.OnClickListener al, boolean fuerte) {
+        caja.addView(Pinta.boton(this, t, fuerte, al), Pinta.ancho(this, 12));
+    }
+
+    LinearLayout tarjeta() {
+        LinearLayout c = Pinta.columna(this);
+        int m = Pinta.dp(this, 18);
+        c.setPadding(m, m, m, m);
+        c.setBackground(Pinta.caja(this, Pinta.TARJETA, 20));
+        caja.addView(c, Pinta.ancho(this, 16));
+        return c;
+    }
+
+    void fila(String t, String abajo, View.OnClickListener al) {
+        LinearLayout c = tarjeta();
+        c.addView(Pinta.texto(this, t, 17, Pinta.TEXTO, true));
+        if (abajo != null) c.addView(Pinta.texto(this, abajo, 14, Pinta.SUAVE, false));
+        c.setOnClickListener(al);
+    }
+
+    private Switch interruptor(String t, String abajo, boolean v, CompoundButton.OnCheckedChangeListener al) {
+        LinearLayout c = tarjeta();
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout i = Pinta.columna(this);
+        i.addView(Pinta.texto(this, t, 17, Pinta.TEXTO, true));
+        i.addView(Pinta.texto(this, abajo, 14, Pinta.SUAVE, false));
+        c.addView(i, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        final Switch s = new Switch(this);
+        s.setChecked(v);
+        s.setContentDescription(t);
+        s.setOnCheckedChangeListener(al);
+        s.setPadding(Pinta.dp(this, 12), 0, 0, 0);
+        c.addView(s);
+        c.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View x) {
+                s.toggle();
+            }
+        });
+        return s;
+    }
+
+    private void opcion(final String o, String t, String abajo, final Runnable luego) {
+        interruptor(t, abajo, datos.opcion(o), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean v) {
+                datos.opcion(o, v);
+                if (luego != null) luego.run();
+            }
+        });
+    }
+
+    void pregunta(String t, String m, String si, final Runnable r) {
+        new AlertDialog.Builder(this).setTitle(t).setMessage(m).setNegativeButton("Cancelar", null)
+                .setPositiveButton(si, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        r.run();
+                    }
+                }).show();
+    }
+
+    void di(String t) {
+        Toast.makeText(this, t, Toast.LENGTH_LONG).show();
+    }
+
+    <T> void fondo(final Trabajo<T> t) {
+        final int mia = vez;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                T r = null;
+                String e = null;
+                try {
+                    r = t.haz();
+                } catch (Exception x) {
+                    e = x instanceof IOException && x.getMessage() != null ? x.getMessage() : "No ha funcionado: " + x;
+                }
+                final T fin = r;
+                final String error = e;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isDestroyed()) return;
+                        if (error != null) di(error);
+                        else if (mia == vez) t.listo(fin);
+                    }
+                });
+            }
+        }).start();
+    }
+}

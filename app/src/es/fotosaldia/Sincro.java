@@ -1,0 +1,298 @@
+package es.fotosaldia;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.media.MediaScannerConnection;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.os.Environment;
+import android.provider.MediaStore;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Lanza el motor (solo uno a la vez), guarda el resultado y programa las veces siguientes. */
+final class Sincro {
+    private static final AtomicBoolean OCUPADO = new AtomicBoolean();
+    static volatile boolean parar;
+    static volatile String album = "";
+    static volatile int hechas, total;
+
+    private Sincro() {
+    }
+
+    static boolean enMarcha() {
+        return OCUPADO.get();
+    }
+
+    static boolean permiso() {
+        return Environment.isExternalStorageManager();
+    }
+
+    static boolean listo(Datos d) {
+        return permiso() && !d.opcion("soloVer") && d.conSesion() && !d.carpeta().isEmpty() && !d.aMano().isEmpty();
+    }
+
+    static Movil movil(Context c) {
+        final Context a = c.getApplicationContext();
+        return new Movil(Environment.getExternalStorageDirectory()) {
+            @Override
+            void avisa(File f) {
+                MediaScannerConnection.scanFile(a, new String[]{f.getPath()}, null, null);
+            }
+        };
+    }
+
+    static Graph nube(Datos d) {
+        return new Graph(Graph.BASE, new Acceso(d), new Graph.Control() {
+            @Override
+            public boolean seguir() {
+                return true;
+            }
+        });
+    }
+
+    /** Si la conexión de ahora es de las que el usuario permite. */
+    static boolean redVale(Context c, String red) {
+        ConnectivityManager m = c.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = m.getNetworkCapabilities(m.getActiveNetwork());
+        if (n == null) return false;
+        if (red.equals("ambas")) return n.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        boolean w = n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || n.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+        return red.equals("wifi") ? w : !w && n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+    }
+
+    /** Hace una sincronización entera, o solo los cambios de carpeta, en este hilo. Falso si queda algo por hacer. */
+    static boolean haz(final Context c, final boolean cualquierRed, boolean soloCola) {
+        final Datos d = new Datos(c);
+        if (!permiso() || d.opcion("soloVer") || !d.conSesion() || d.carpeta().isEmpty() || !soloCola && !listo(d)) return true;
+        if (!OCUPADO.compareAndSet(false, true)) return false;
+        try {
+            parar = false;
+            album = "";
+            hechas = total = 0;
+            final String red = d.red();
+            Graph g = new Graph(Graph.BASE, new Acceso(d), new Graph.Control() {
+                private long mirado;
+                private boolean vale = true;
+
+                @Override
+                public synchronized boolean seguir() {
+                    if (parar) return false;
+                    long t = System.currentTimeMillis();
+                    if (!cualquierRed && t - mirado > 3000) {
+                        mirado = t;
+                        vale = redVale(c, red);
+                    }
+                    return vale;
+                }
+            });
+            Motor.Vista v = new Motor.Vista() {
+                @Override
+                public void progreso(String a, int h, int t) {
+                    album = a;
+                    hechas = h;
+                    total = t;
+                }
+            };
+            Memoria mem = Memoria.de(c);
+            Movil movil = movil(c);
+            String parada;
+            try {
+                parada = new Cola(g, movil, mem, mem).procesa(v);
+            } catch (RuntimeException e) {
+                parada = "Error inesperado: " + e;
+            }
+            if (soloCola) return parada == null;
+            Motor.Resultado r;
+            if (parada != null) {
+                r = new Motor.Resultado();
+                r.parada = parada;
+            } else try {
+                Papelera p = new Papelera(g, mem, mem, d.papelera());
+                Motor m = new Motor(g, movil, mem, v);
+                m.papelera = p;
+                m.borrados = d.opcion("borrados");
+                m.respuestas = respuestas(d);
+                r = m.sincroniza(d.carpeta(), d);
+                if (r.parada == null) {
+                    nuevos(c, r.nuevos, true);
+                }
+            } catch (RuntimeException e) {
+                r = new Motor.Resultado();
+                r.parada = "Error inesperado: " + e;
+            }
+            guarda(d, r);
+            return r.parada == null;
+        } finally {
+            OCUPADO.set(false);
+        }
+    }
+
+    // --- Álbumes nuevos ---
+
+    /** Los que tienen fotos y por los que aún no se ha dicho ni sí ni no. Avisa de los que no se había avisado. */
+    static synchronized List<String> nuevos(Context c, List<String> deNube, boolean avisar) {
+        Datos d = new Datos(c);
+        if (!listo(d)) return new ArrayList<>();
+        if (deNube != null) d.e.edit().putString("nube_nuevos", new JSONArray(deNube).toString()).apply();
+        else deNube = lista(d, "nube_nuevos");
+        Map<String, String> m = new TreeMap<>();
+        for (String a : deNube) if (!d.decidido(a)) m.put(Motor.clave(a), a);
+        for (String a : movil(c).albumes().keySet()) if (!d.decidido(a)) m.put(Motor.clave(a), a);
+        List<String> l = new ArrayList<>(m.values()), antes = lista(d, "avisados"), sin = new ArrayList<>(l);
+        sin.removeAll(antes);
+        d.e.edit().putString("nuevos", new JSONArray(l).toString()).putString("avisados", new JSONArray(l).toString()).apply();
+        NotificationManager n = c.getSystemService(NotificationManager.class);
+        if (l.isEmpty()) n.cancel(2);
+        else if (avisar && !sin.isEmpty() && !d.opcion("ninos")) {
+            n.createNotificationChannel(new NotificationChannel("albumes", "Álbumes nuevos", NotificationManager.IMPORTANCE_DEFAULT));
+            StringBuilder t = new StringBuilder();
+            for (String a : l) t.append(t.length() == 0 ? "" : ", ").append(a.substring(a.lastIndexOf('/') + 1));
+            PendingIntent p = PendingIntent.getActivity(c, 2, new Intent(c, MainActivity.class).putExtra("ir", "albumes"),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            n.notify(2, new Notification.Builder(c, "albumes").setSmallIcon(R.drawable.ic_aviso)
+                    .setContentTitle(l.size() == 1 ? "Álbum nuevo sin sincronizar" : l.size() + " álbumes nuevos sin sincronizar")
+                    .setContentText(t + ". Toca para decidir").setContentIntent(p).setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE).build());
+        }
+        return l;
+    }
+
+    static List<String> lista(Datos d, String cual) {
+        List<String> l = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(d.e.getString(cual, "[]"));
+            for (int i = 0; i < a.length(); i++) l.add(a.getString(i));
+        } catch (JSONException e) {
+            l.clear();
+        }
+        return l;
+    }
+
+    private static void guarda(Datos d, Motor.Resultado r) {
+        try {
+            JSONArray f = new JSONArray();
+            for (Motor.Freno x : r.frenos)
+                f.put(new JSONObject().put("album", x.album).put("movil", x.faltanMovil).put("nube", x.faltanNube));
+            StringBuilder s = new StringBuilder();
+            suma(s, r.subidas.get(), "subida", "subidas");
+            suma(s, r.bajadas.get(), "bajada", "bajadas");
+            suma(s, r.borradasNube, "borrada en OneDrive", "borradas en OneDrive");
+            suma(s, r.borradasMovil, "borrada en el móvil", "borradas en el móvil");
+            android.content.SharedPreferences.Editor e = d.e.edit().putLong("ultima", System.currentTimeMillis())
+                    .putString("resumen", s.length() == 0 ? "Sin cambios" : s.toString())
+                    .putString("parada", r.parada).putString("problemas", new JSONArray(r.problemas).toString());
+            if (r.parada == null) e.putString("frenos", f.toString()).remove("respuestas");
+            e.apply();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void suma(StringBuilder s, int n, String una, String varias) {
+        if (n == 0) return;
+        if (s.length() > 0) s.append(", ");
+        s.append(n).append(' ').append(n == 1 ? una : varias);
+    }
+
+    private static Map<String, Integer> respuestas(Datos d) {
+        Map<String, Integer> m = new HashMap<>();
+        try {
+            JSONObject j = new JSONObject(d.e.getString("respuestas", "{}"));
+            for (Iterator<String> i = j.keys(); i.hasNext(); ) {
+                String k = i.next();
+                m.put(k, j.getInt(k));
+            }
+        } catch (JSONException e) {
+            m.clear();
+        }
+        return m;
+    }
+
+    static void responde(Datos d, String album, int n) {
+        try {
+            JSONObject j = new JSONObject(d.e.getString("respuestas", "{}")).put(Motor.clave(album), n);
+            d.e.edit().putString("respuestas", j.toString()).commit();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // --- Programación ---
+
+    static final int CADA_HORA = 1, HAY_FOTOS = 2, YA = 3, COLA = 4, CARAS = 5;
+
+    private static JobInfo.Builder trabajo(Context c, int id, String red) {
+        JobInfo.Builder b = new JobInfo.Builder(id, new ComponentName(c, SincroJob.class));
+        if (red == null) return b;
+        if (red.equals("ambas")) return b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
+        return b.setRequiredNetwork(new NetworkRequest.Builder()
+                .addTransportType(red.equals("wifi") ? NetworkCapabilities.TRANSPORT_WIFI : NetworkCapabilities.TRANSPORT_CELLULAR)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build());
+    }
+
+    /** Cada hora, y al poco de hacer una foto. Con cambio, se rehace aunque ya estuviera puesta. */
+    static void programa(Context c, boolean cambio) {
+        JobScheduler s = c.getSystemService(JobScheduler.class);
+        Datos d = new Datos(c);
+        if (!listo(d)) {
+            s.cancelAll();
+            return;
+        }
+        if (cambio) {
+            s.cancel(YA);
+            s.cancel(COLA);
+        }
+        if (s.getPendingJob(COLA) == null && !Memoria.de(c).ordenes().isEmpty()) cola(c);
+        if (!d.opcion("auto")) s.cancel(CADA_HORA);
+        else if (cambio || s.getPendingJob(CADA_HORA) == null) s.schedule(trabajo(c, CADA_HORA, d.red()).setPeriodic(3600000)
+                .setRequiresCharging(d.opcion("soloCarga")).setRequiresBatteryNotLow(true).setPersisted(true).build());
+        if (!d.opcion("caras") || d.opcion("ninos")) s.cancel(CARAS);
+        else if (cambio || s.getPendingJob(CARAS) == null) s.schedule(trabajo(c, CARAS, d.red()).setPeriodic(2 * 3600000)
+                .setRequiresCharging(true).setPersisted(true).build());
+        if (s.getPendingJob(HAY_FOTOS) == null) vigila(c);
+    }
+
+    /** Android avisa cuando cambia la galería. Sirve también para ver álbumes nuevos, aunque no haya conexión. */
+    static void vigila(Context c) {
+        int f = JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS;
+        c.getSystemService(JobScheduler.class).schedule(trabajo(c, HAY_FOTOS, null)
+                .addTriggerContentUri(new JobInfo.TriggerContentUri(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, f))
+                .addTriggerContentUri(new JobInfo.TriggerContentUri(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, f))
+                .setTriggerContentUpdateDelay(30000).setTriggerContentMaxDelay(300000).build());
+    }
+
+    /** Una sincronización en cuanto se pueda. */
+    static void pronto(Context c) {
+        Datos d = new Datos(c);
+        JobScheduler s = c.getSystemService(JobScheduler.class);
+        if (listo(d) && d.opcion("auto") && s.getPendingJob(YA) == null)
+            s.schedule(trabajo(c, YA, d.red()).setRequiresCharging(d.opcion("soloCarga")).setPersisted(true).build());
+    }
+
+    /** Los cambios de carpeta pedidos en el visor, en cuanto haya una conexión permitida. */
+    static void cola(Context c) {
+        c.getSystemService(JobScheduler.class).schedule(trabajo(c, COLA, new Datos(c).red()).setPersisted(true).build());
+    }
+}

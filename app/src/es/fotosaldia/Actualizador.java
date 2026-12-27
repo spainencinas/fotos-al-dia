@@ -1,0 +1,207 @@
+package es.fotosaldia;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * Mira en el repositorio si hay una versión nueva y la instala. Android solo la acepta si lleva la misma firma que la
+ * instalada, así que nadie puede colar otra app por aquí.
+ */
+final class Actualizador {
+    private static final String SITIO = "https://raw.githubusercontent.com/spainencinas/fotos-al-dia/main/";
+    private static final int MAXIMO = 90 << 20;
+    private static final Handler RELOJ = new Handler(Looper.getMainLooper());
+    private static boolean enCurso;
+    private static AlertDialog aviso;
+
+    private Actualizador() {
+    }
+
+    static long instalada(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode();
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    /** aMano: lo ha pedido el usuario, así que también se le dice si no hay nada nuevo o si ha fallado. */
+    static void buscar(final Activity a, final boolean aMano) {
+        if (enCurso) return;
+        enCurso = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                long v = -1;
+                try {
+                    v = Long.parseLong(new String(bajar(SITIO + "version.txt", 100), "UTF-8").trim());
+                } catch (Exception e) {
+                    // Sin internet o sin acceso a GitHub.
+                }
+                final long nueva = v;
+                RELOJ.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        enCurso = false;
+                        if (a.isFinishing() || a.isDestroyed()) return;
+                        if (nueva > instalada(a)) {
+                            if (aMano || new Datos(a).tocaActualizar(nueva)) ofrecer(a, nueva);
+                        } else if (aMano) {
+                            decir(a, nueva < 0 ? "No se ha podido mirar. Comprueba la conexión a internet."
+                                    : "Ya tienes la última versión.");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private static void ofrecer(final Activity a, final long nueva) {
+        if (a.getPackageManager().canRequestPackageInstalls()) {
+            instalar(a, nueva);
+            return;
+        }
+        cerrarAviso();
+        aviso = new AlertDialog.Builder(a).setTitle("Hay una versión nueva")
+                .setMessage("Para que Fotos al día se actualice sola, da este permiso una vez: activa «Permitir de esta "
+                        + "fuente» y vuelve a abrir Fotos al día.")
+                .setPositiveButton("Dar permiso", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int i) {
+                        a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.fromParts("package", a.getPackageName(), null)));
+                    }
+                }).setNegativeButton("Ahora no", null).show();
+    }
+
+    private static void instalar(final Activity a, final long nueva) {
+        enCurso = true;
+        cerrarAviso();
+        aviso = new AlertDialog.Builder(a).setTitle("Actualizando Fotos al día")
+                .setMessage("Instalando la versión " + nueva + ". Se cerrará y se volverá a abrir en unos segundos.")
+                .setCancelable(false).show();
+        final Context c = a.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String fallo = null;
+                try {
+                    byte[] apk = bajar(SITIO + "fotos-al-dia.apk", MAXIMO);
+                    comprobar(c, apk);
+                    new Datos(c).actualizando(nueva);
+                    entregar(c, apk);
+                } catch (Exception e) {
+                    fallo = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
+                if (fallo != null) terminar(c, "No se ha podido actualizar: " + fallo);
+            }
+        }).start();
+    }
+
+    /** Lo descargado tiene que ser esta misma app y más nueva. De la firma se encarga Android al instalar. */
+    private static void comprobar(Context c, byte[] apk) throws IOException {
+        File f = new File(c.getCacheDir(), "nueva.apk");
+        try {
+            try (OutputStream o = new FileOutputStream(f)) {
+                o.write(apk);
+            }
+            PackageInfo p = c.getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+            if (p == null || !c.getPackageName().equals(p.packageName)) throw new IOException("la descarga no es válida");
+            if (p.getLongVersionCode() <= instalada(c)) {
+                throw new IOException("aún se está publicando. Prueba dentro de 10 minutos");
+            }
+        } finally {
+            f.delete();
+        }
+    }
+
+    private static void entregar(Context c, byte[] apk) throws IOException {
+        PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams p =
+                new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        p.setAppPackageName(c.getPackageName());
+        p.setSize(apk.length);
+        if (Build.VERSION.SDK_INT >= 31) {
+            p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
+        int id = pi.createSession(p);
+        try (PackageInstaller.Session s = pi.openSession(id)) {
+            try (OutputStream o = s.openWrite("fotos", 0, apk.length)) {
+                o.write(apk);
+                s.fsync(o);
+            }
+            int marcas = PendingIntent.FLAG_UPDATE_CURRENT
+                    | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, ActualizaReceiver.class), marcas).getIntentSender());
+        }
+    }
+
+    /** Se acabó sin instalar: quita el aviso y lo cuenta. */
+    static void terminar(final Context c, final String texto) {
+        RELOJ.post(new Runnable() {
+            @Override
+            public void run() {
+                enCurso = false;
+                cerrarAviso();
+                if (texto != null) decir(c, texto);
+            }
+        });
+    }
+
+    private static void cerrarAviso() {
+        try {
+            if (aviso != null) aviso.dismiss();
+        } catch (IllegalArgumentException e) {
+            // La pantalla que lo enseñaba ya no existe.
+        }
+        aviso = null;
+    }
+
+    private static void decir(Context c, String t) {
+        Toast.makeText(c.getApplicationContext(), t, Toast.LENGTH_LONG).show();
+    }
+
+    private static byte[] bajar(String u, int maximo) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(u).openConnection();
+        try {
+            h.setConnectTimeout(10000);
+            h.setReadTimeout(20000);
+            h.setUseCaches(false);
+            if (h.getResponseCode() != 200) throw new IOException("GitHub responde " + h.getResponseCode());
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            try (InputStream i = h.getInputStream()) {
+                int n;
+                while ((n = i.read(b)) > 0) {
+                    o.write(b, 0, n);
+                    if (o.size() > maximo) throw new IOException("la descarga es demasiado grande");
+                }
+            }
+            return o.toByteArray();
+        } finally {
+            h.disconnect();
+        }
+    }
+}
