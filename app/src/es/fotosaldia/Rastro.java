@@ -15,7 +15,7 @@ final class Rastro {
             int n = 0;
             for (Map.Entry<String, Motor.Fila> e : estado.filas(album).entrySet()) {
                 if (++n > 3) break;
-                Graph.Item i = nube.ficha(e.getValue().id);
+                Graph.Item i = nube.vivo(e.getValue().id);
                 for (int k = partes.length - 1; k >= 0 && i != null; k--) {
                     i = i.padre == null ? null : nube.ficha(i.padre);
                     if (i != null && !Motor.clave(i.nombre).equals(Motor.clave(partes[k]))) i = null; // Esa foto se ha movido sola.

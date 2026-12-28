@@ -80,7 +80,7 @@ final class Cola {
         File f = new File(new File(movil.raiz, o.album), o.nombre);
         Motor.Fila x = estado.filas(ak).get(k);
         if (o.mover && x != null && (!f.exists() || igual(f, x))) {
-            Graph.Item i = nube.ficha(x.id);
+            Graph.Item i = nube.vivo(x.id);
             if (i != null && !Motor.cambiaNube(i, x)) { // Ya está subida: basta con cambiarla de carpeta allí.
                 nube.mueveLibre(i.id, i.nombre, destino(o));
                 saca(o.album, k, x, o.nombre);

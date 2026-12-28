@@ -45,7 +45,7 @@ class Graph {
         String unidad; // Solo si es de una carpeta que ha compartido otra persona: el OneDrive de esa persona.
         long tam, fecha, hecha; // hecha: cuándo se hizo la foto, si se sabe.
         int dentro;
-        boolean carpeta;
+        boolean carpeta, borrado;
     }
 
     static final class Pagina {
@@ -152,6 +152,17 @@ class Graph {
             if (f.codigo == 404) return null;
             throw f;
         }
+    }
+
+    /**
+     * El archivo, solo si de verdad sigue en alguna carpeta. OneDrive puede contestar por uno borrado mientras está en su
+     * papelera de reciclaje, así que se comprueba que su carpeta todavía lo tenga.
+     */
+    Item vivo(String id) throws IOException {
+        Item i = ficha(id);
+        if (i == null || i.borrado || i.padre == null) return null;
+        Item ya = hijo(i.padre, i.nombre);
+        return ya != null && ya.id.equals(id) && !ya.borrado ? i : null;
     }
 
     Item hijo(String padre, String nombre) throws IOException {
@@ -600,6 +611,7 @@ class Graph {
         if (h != null && !h.isNull("quickXorHash")) i.hash = h.optString("quickXorHash", null);
         JSONObject pa = j.optJSONObject("parentReference");
         if (pa != null) i.padre = pa.optString("id", null);
+        i.borrado = j.optJSONObject("deleted") != null;
         JSONObject ph = j.optJSONObject("photo");
         if (ph != null && !ph.isNull("takenDateTime")) i.hecha = fecha(ph.optString("takenDateTime"));
         JSONObject s = j.optJSONObject("fileSystemInfo");

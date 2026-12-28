@@ -368,7 +368,7 @@ final class Motor {
                         @Override
                         void haz() throws IOException {
                             if (f.length() != x.tam || f.lastModified() != x.fecha) return;
-                            Graph.Item otra = papelera == null ? null : nube.ficha(x.id);
+                            Graph.Item otra = papelera == null ? null : nube.vivo(x.id);
                             // La lista de OneDrive puede ir con retraso: si la foto sigue en su carpeta, no falta.
                             if (otra != null && padre != null && padre.equals(otra.padre)) return;
                             if (papelera != null && (otra == null || cambiaNube(otra, x))) {

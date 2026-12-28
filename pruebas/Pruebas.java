@@ -19,7 +19,7 @@ public final class Pruebas {
         final Map<String, Object[]> ses = new ConcurrentHashMap<>();
         final AtomicInteger ids = new AtomicInteger(), movidas = new AtomicInteger(), pet = new AtomicInteger();
         final AtomicInteger falla = new AtomicInteger(), corta = new AtomicInteger();
-        volatile boolean sinHash, lleno; volatile String oculta; volatile String fugas = ""; int pagina = 3; String url;
+        volatile boolean sinHash, lleno; volatile String oculta; volatile int recuerda; final Map<String, N> reciclaje = new ConcurrentHashMap<>(); volatile String fugas = ""; int pagina = 3; String url;
         List<String> borradas = new CopyOnWriteArrayList<>();
         N crea(String p, String nom, byte[] b) { N x = new N(); x.id = "I" + ids.incrementAndGet(); x.padre = p; x.nombre = nom; x.b = b; n.put(x.id, x); return x; }
         N hijo(String p, String nom) { for (N x : n.values()) if (p.equals(x.padre) && x.nombre.equalsIgnoreCase(nom)) return x; return null; }
@@ -66,7 +66,7 @@ public final class Pruebas {
             if (hijos) p = p.substring(0, p.length() - 9); if (cont) p = p.substring(0, p.length() - 8);
             if (p.equals("/root")) x = n.get("root");
             else if (p.startsWith("/root:/")) x = ruta(p.substring(7, p.length() - 1));
-            else { String q = p.substring(7); int k = q.indexOf(":/"); if (k > 0) { padre = q.substring(0, k); nuevo = q.substring(k + 2, q.length() - 1); x = hijo(padre, nuevo); } else x = n.get(q); }
+            else { String q = p.substring(7); int k = q.indexOf(":/"); if (k > 0) { padre = q.substring(0, k); nuevo = q.substring(k + 2, q.length() - 1); x = hijo(padre, nuevo); } else { x = n.get(q); if (x == null && recuerda > 0 && m.equals("GET") && !hijos && !cont) { x = reciclaje.get(q); if (x != null) { JSONObject b = j(x); if (recuerda == 1) b.put("deleted", new JSONObject().put("state", "softdeleted")); r(e, 200, b); return; } } } }
             String im = e.getRequestHeaders().getFirst("If-Match");
             if (im != null && x != null && !im.equals("e" + x.v)) { r(e, 412, new JSONObject()); return; }
             if (ses1) {
@@ -239,7 +239,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -300,6 +300,17 @@ public final class Pruebas {
             if (corte % 3 == 0) st.m.clear(); // Peor aún: se corta justo antes de apuntarlo.
             Motor.Resultado r = va(); es(r.parada, null, "sigue " + corte); ok(Arrays.equals(nube("DCIM/Camera/v.mp4").b, by(1, G)) && Arrays.equals(nube("DCIM/Camera/a.jpg").b, by(2, 5000)) && Arrays.equals(Files.readAllBytes(t.resolve("DCIM/Camera/n.mp4")), by(3, 400000)), "acaba bien"); es(m(t).fotos("DCIM/Camera").size(), 4, "sin repetidas"); quieto("corte " + corte);
         }
+    }
+    static void reciclaje() throws Exception {
+        for (int modo = 0; modo < 3; modo++) {
+            nuevo(); plano = pap = true; nom = new Nombres(); o.recuerda = modo; o.reciclaje.clear(); for (int i = 0; i < 40; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 60 + i); va();
+            for (String x : new String[]{"a3.jpg", "a4.jpg"}) { N q = nube("Camera/" + x); o.n.remove(q.id); o.reciclaje.put(q.id, q); }
+            N mv = nube("Camera/a5.jpg"), ar = o.crea("root", "Archivo", null); mv.padre = ar.id;
+            Motor.Resultado r = va(); es(r.borradasMovil, 3, "se quitan del móvil, modo " + modo); ok(!t.resolve("DCIM/Camera/a3.jpg").toFile().exists() && !t.resolve("DCIM/Camera/a4.jpg").toFile().exists() && !t.resolve("DCIM/Camera/a5.jpg").toFile().exists(), "fuera de la galería");
+            ok(o.ruta(P + "/Camera/a3.jpg") != null && Arrays.equals(o.ruta(P + "/Camera/a4.jpg").b, by(4, 64)), "en la papelera de OneDrive, modo " + modo); ok(o.ruta(P + "/Camera/a5.jpg") == null, "la archivada, no"); quieto("reciclaje " + modo);
+            N a7 = nube("Camera/a7.jpg"); o.oculta = a7.id; r = va(); es(r.borradasMovil, 0, "lista con retraso: no se toca"); o.oculta = null; quieto("retraso " + modo);
+        }
+        o.recuerda = 0; plano = pap = false;
     }
     static void sueltos() throws Exception {
         String L = " (no sincronizado)"; nuevo(); plano = true; nom = new Nombres(); guarda.clear(); nuevos = false; mano.add("DCIM/Viaje"); mano.add("DCIM/Camera");
