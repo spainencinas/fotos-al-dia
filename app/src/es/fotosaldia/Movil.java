@@ -123,7 +123,20 @@ class Movil {
         return File.createTempFile("bajando", ".tmp", propia("tmp"));
     }
 
+    /** Lo de la papelera lleva otra terminación: así ninguna galería lo toma por una foto. */
+    static final String BORRADA = ".borrada";
+
+    /** Hasta la versión 10 se guardaban con su nombre, y la Galería podía seguir enseñándolas. */
+    void escondeBorradas() {
+        for (Tirada t : papelera()) {
+            File f = t.archivo;
+            if (f.getName().endsWith(BORRADA)) continue;
+            if (f.renameTo(new File(f.getPath() + BORRADA))) avisa(f);
+        }
+    }
+
     void limpia() {
+        escondeBorradas();
         File[] l = new File(raiz, PROPIA + "/tmp").listFiles();
         if (l != null) for (File f : l) f.delete();
         for (Tirada t : papelera()) if (System.currentTimeMillis() - t.cuando > DIAS_30) quita(t);
@@ -137,10 +150,8 @@ class Movil {
         }
         d = new File(d, album);
         d.mkdirs();
-        File g = new File(d, f.getName());
-        mueve(f, g);
+        mueve(f, new File(d, f.getName() + BORRADA));
         avisa(f);
-        avisa(g); // Si no, alguna galería la sigue enseñando desde la papelera.
     }
 
     List<Tirada> papelera() {
@@ -161,7 +172,9 @@ class Movil {
     private static void recoge(File d, String ruta, long cuando, List<Tirada> r) {
         File[] l = d.listFiles();
         if (l != null) for (File f : l) {
-            String x = ruta.isEmpty() ? f.getName() : ruta + "/" + f.getName();
+            String n = f.getName();
+            if (n.endsWith(BORRADA) && f.isFile()) n = n.substring(0, n.length() - BORRADA.length());
+            String x = ruta.isEmpty() ? n : ruta + "/" + n;
             if (f.isDirectory()) recoge(f, x, cuando, r);
             else {
                 Tirada t = new Tirada();

@@ -106,6 +106,12 @@ public final class MainActivity extends Activity {
         vista = alaVista = true;
         Sincro.versiones(this, false);
         Compartir.limpia(this);
+        if (Sincro.permiso()) new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Sincro.movil(MainActivity.this).escondeBorradas();
+            }
+        }).start();
         if (abierta && SystemClock.elapsedRealtime() - salida > 60000) abierta = padres = false;
         if (entra()) abre();
         else pideHuella();
@@ -1003,6 +1009,87 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // --- ¿Dónde está una foto? ---
+
+    private void dondeEsta() {
+        final EditText e = Pinta.campo(this, "IMG-20260101-WA0001.jpg");
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        new AlertDialog.Builder(this).setTitle("Nombre de la foto").setMessage("Entero o una parte. En la Galería sale en los detalles.")
+                .setView(conMargen(e)).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Buscar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String t = e.getText().toString().trim();
+                        if (t.length() < 4) di("Escribe al menos 4 letras o números");
+                        else busca1(t);
+                    }
+                }).show();
+    }
+
+    private void busca1(final String t) {
+        nueva("donde", t, null);
+        final TextView espera = nota("Buscando…");
+        fondo(new Trabajo<List<String>>() {
+            private final List<File> fantasmas = new ArrayList<>();
+
+            @Override
+            public List<String> haz() throws Exception {
+                List<String> l = new ArrayList<>();
+                java.util.Set<String> vistas = new java.util.HashSet<>();
+                Movil m = Sincro.movil(MainActivity.this);
+                String raiz = m.raiz.getPath() + "/", k = Motor.clave(t);
+                try (android.database.Cursor c = getContentResolver().query(android.provider.MediaStore.Files.getContentUri("external"),
+                        new String[]{android.provider.MediaStore.Files.FileColumns.DATA},
+                        android.provider.MediaStore.Files.FileColumns.DISPLAY_NAME + " LIKE ?", new String[]{"%" + t + "%"}, null)) {
+                    while (c != null && c.moveToNext() && l.size() < 40) {
+                        File f = new File(c.getString(0));
+                        String r = f.getPath().startsWith(raiz) ? f.getPath().substring(raiz.length()) : f.getPath();
+                        vistas.add(r);
+                        if (f.exists()) l.add(r + "\nEstá en el móvil y la Galería la enseña." + estado(r));
+                        else {
+                            fantasmas.add(f);
+                            l.add(r + "\nYa no existe, pero la Galería la recuerda.");
+                        }
+                    }
+                }
+                for (String a : m.albumes().keySet()) for (File f : m.fotos(a)) {
+                    String r = a + "/" + f.getName();
+                    if (Motor.clave(f.getName()).contains(k) && !vistas.contains(r) && l.size() < 40) l.add(r + "\nEstá en el móvil." + estado(r));
+                }
+                for (Movil.Tirada x : m.papelera()) if (Motor.clave(new File(x.ruta).getName()).contains(k) && l.size() < 40)
+                    l.add(x.ruta + "\nEn la papelera del móvil, desde " + DateUtils.getRelativeTimeSpanString(x.cuando) + ".");
+                return l;
+            }
+
+            private String estado(String r) {
+                int p = r.lastIndexOf('/');
+                if (p < 0) return "";
+                String a = r.substring(0, p);
+                if (!datos.elegido(a)) return " Este álbum no se sincroniza.";
+                return Memoria.de(MainActivity.this).filas(Motor.clave(a)).containsKey(Motor.clave(r.substring(p + 1)))
+                        ? " Consta igual en OneDrive." : " Aún no consta en OneDrive.";
+            }
+
+            @Override
+            public void listo(List<String> l) {
+                espera.setText(l.isEmpty() ? "No la encuentro en el móvil ni en la papelera del móvil." : "Encontrada en " + l.size() + (l.size() == 1 ? " sitio" : " sitios"));
+                for (String x : l) {
+                    int p = x.indexOf('\n');
+                    fila(x.substring(0, p), x.substring(p + 1), null);
+                }
+                if (!fantasmas.isEmpty()) paso("Que la Galería olvide las que ya no existen", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Movil m = Sincro.movil(MainActivity.this);
+                        for (File f : fantasmas) m.avisa(f);
+                        di("Hecho");
+                        busca1(t);
+                    }
+                }, true);
+            }
+        });
+    }
+
     // --- Papelera ---
 
     private void papelera() {
@@ -1157,6 +1244,12 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 papelera();
+            }
+        }, false);
+        paso("¿Dónde está una foto?", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dondeEsta();
             }
         }, false);
         }
@@ -1576,7 +1669,7 @@ public final class MainActivity extends Activity {
         LinearLayout todo = Pinta.columna(this), c = Pinta.columna(this);
         todo.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         boolean ver = datos.opcion("soloVer") && datos.conSesion();
-        if ((Sincro.listo(datos) || ver) && "inicio cambios albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
+        if ((Sincro.listo(datos) || ver) && "inicio cambios donde albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
             LinearLayout b = new LinearLayout(this);
             b.setBackgroundColor(Pinta.TARJETA);
             if (!ver) pestana(b, "Inicio", cual.equals("inicio"), new Runnable() {

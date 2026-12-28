@@ -236,7 +236,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -279,6 +279,11 @@ public final class Pruebas {
         o.n.remove(rr.id); es(Rastro.busca(g(), st, nom), null, "si se ha borrado, no se inventa otra");
         nuevo(); nom = new Nombres(); for (int i = 0; i < 12; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 60 + i); va(); final N cam = nube("Camera"), a3 = nube("Camera/a3.jpg"); // Lista de OneDrive con retraso
         o.oculta = a3.id; r = va(); es(r.borradasMovil, 0, "sigue allí: no se quita del móvil"); ok(t.resolve("DCIM/Camera/a3.jpg").toFile().exists(), "sigue en el móvil"); o.oculta = null; quieto("retraso"); o.n.remove(a3.id); r = va(); es(r.cambios.size(), 1, "explicado"); ok(r.cambios.get(0).contains("a3.jpg") && r.cambios.get(0).contains("se ha borrado"), "motivo"); plano = pap = false;
+    }
+    static void borradas() throws Exception {
+        nuevo(); Movil m = m(t); pon("DCIM/Camera/a.jpg", 1, 50); m.tira(t.resolve("DCIM/Camera/a.jpg").toFile(), "DCIM/Camera"); es(m.papelera().size(), 1, "una"); es(m.papelera().get(0).ruta, "DCIM/Camera/a.jpg", "con su nombre"); ok(!Movil.esFoto(m.papelera().get(0).archivo.getName()), "no parece una foto");
+        pon(".FotosAlDia/papelera/1700000000000/DCIM/Camera/vieja.jpg", 2, 60); m.escondeBorradas(); es(m.papelera().size(), 2, "dos"); for (Movil.Tirada x : m.papelera()) ok(x.archivo.getName().endsWith(".jpg.borrada") && x.ruta.endsWith(".jpg"), "escondida"); m.escondeBorradas(); es(m.papelera().size(), 2, "otra vez, igual");
+        for (Movil.Tirada x : m.papelera()) m.recupera(x); ok(Arrays.equals(Files.readAllBytes(t.resolve("DCIM/Camera/a.jpg")), by(1, 50)) && Arrays.equals(Files.readAllBytes(t.resolve("DCIM/Camera/vieja.jpg")), by(2, 60)) && m.papelera().isEmpty(), "vuelven con su nombre");
     }
     static void sueltos() throws Exception {
         String L = " (no sincronizado)"; nuevo(); plano = true; nom = new Nombres(); guarda.clear(); nuevos = false; mano.add("DCIM/Viaje"); mano.add("DCIM/Camera");
