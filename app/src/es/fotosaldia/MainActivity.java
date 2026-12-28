@@ -868,6 +868,13 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 nueva("cambios", "Lo que se ha quitado", "En la última sincronización. Todas están guardadas en la papelera: Ajustes > Papelera.");
+                paso("Que la Galería se ponga al día", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        refresca(cambios);
+                    }
+                }, true);
+                nota("Púlsalo si alguna de estas sigue saliendo en la Galería.");
                 for (String x : cambios) nota("• " + x);
             }
         }, false);
@@ -1010,6 +1017,34 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Las quitadas que ya no están en el disco: se hace que la galería reciba el aviso de borrado. */
+    private void refresca(final List<String> cambios) {
+        di("Poniendo al día la Galería…");
+        fondo(new Trabajo<int[]>() {
+            @Override
+            public int[] haz() throws Exception {
+                File raiz = Sincro.movil(MainActivity.this).raiz;
+                int bien = 0, estan = 0;
+                for (String x : cambios) {
+                    int p = x.indexOf(": ");
+                    if (p < 0 || !Movil.rutaBuena(x.substring(0, p))) continue;
+                    File f = new File(raiz, x.substring(0, p));
+                    if (f.exists()) estan++;
+                    else if (Galeria.fuerza(MainActivity.this, f)) bien++;
+                }
+                Galeria.limpia(MainActivity.this, raiz);
+                return new int[]{bien, estan};
+            }
+
+            @Override
+            public void listo(int[] n) {
+                new AlertDialog.Builder(MainActivity.this).setTitle("Hecho").setMessage("Avisadas a la Galería: " + n[0]
+                        + (n[1] > 0 ? "\nSiguen en el móvil de verdad: " + n[1] : "")
+                        + "\n\nCierra la Galería del todo y vuelve a abrirla.").setPositiveButton("Vale", null).show();
+            }
+        });
+    }
+
     // --- ¿Dónde está una foto? ---
 
     private void dondeEsta() {
@@ -1073,11 +1108,18 @@ public final class MainActivity extends Activity {
 
             @Override
             public void listo(List<String> l) {
-                espera.setText(l.isEmpty() ? "No la encuentro en el móvil ni en la papelera del móvil." : "Encontrada en " + l.size() + (l.size() == 1 ? " sitio" : " sitios"));
+                espera.setText(l.isEmpty() ? "No está en el móvil, ni en la papelera del móvil, ni en la lista de fotos de Android." : "Encontrada en " + l.size() + (l.size() == 1 ? " sitio" : " sitios"));
                 for (String x : l) {
                     int p = x.indexOf('\n');
                     fila(x.substring(0, p), x.substring(p + 1), null);
                 }
+                if (t.matches("[^/\\\\]+\\.[A-Za-z0-9]{3,4}") && !new File(Sincro.movil(MainActivity.this).raiz, "DCIM/Camera/" + t).exists())
+                    paso("Sigue saliendo en la Cámara: que la olvide", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            refresca(Collections.singletonList("DCIM/Camera/" + t + ": "));
+                        }
+                    }, true);
                 if (!fantasmas.isEmpty()) paso("Que la Galería olvide las que ya no existen", new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {

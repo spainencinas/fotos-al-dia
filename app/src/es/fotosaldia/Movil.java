@@ -40,6 +40,11 @@ class Movil {
     void avisa(File f) {
     }
 
+    /** Borra una foto del móvil. Verdadero si ya no está. */
+    boolean borra(File f) {
+        return f.delete();
+    }
+
     static boolean esFoto(String n) {
         int p = n.lastIndexOf('.');
         return p > 0 && !n.startsWith(".") && TIPOS.contains(n.substring(p + 1).toLowerCase(Locale.ROOT));

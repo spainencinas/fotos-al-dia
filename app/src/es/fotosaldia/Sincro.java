@@ -9,7 +9,6 @@ import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.media.MediaScannerConnection;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
@@ -57,13 +56,12 @@ final class Sincro {
         return new Movil(Environment.getExternalStorageDirectory()) {
             @Override
             void avisa(File f) {
-                if (!f.exists()) try { // Que la galería la olvide ya, sin esperar a que se dé cuenta.
-                    a.getContentResolver().delete(MediaStore.Files.getContentUri("external"),
-                            MediaStore.Files.FileColumns.DATA + "=?", new String[]{f.getPath()});
-                } catch (RuntimeException e) {
-                    // Queda el aviso de abajo.
-                }
-                MediaScannerConnection.scanFile(a, new String[]{f.getPath()}, null, null);
+                Galeria.avisa(a, f);
+            }
+
+            @Override
+            boolean borra(File f) {
+                return Galeria.borra(a, f);
             }
         };
     }
@@ -159,6 +157,7 @@ final class Sincro {
                         // Se crea en la próxima, o al borrar la primera foto.
                     }
                     nuevos(c, r.nuevos, true);
+                    d.e.edit().putInt("fantasmas", Galeria.limpia(c, movil.raiz)).apply();
                     long hoy = System.currentTimeMillis();
                     if (!m.protegida && hoy - d.e.getLong("caducada", 0) > 24L * 3600 * 1000) {
                         album = "Papelera";

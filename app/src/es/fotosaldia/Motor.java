@@ -374,8 +374,7 @@ final class Motor {
                             if (papelera != null && (otra == null || cambiaNube(otra, x))) {
                                 papelera.guarda(f, enNube); // Ya no está en OneDrive: se guarda la del móvil un año.
                                 if (f.length() != x.tam || f.lastModified() != x.fecha) return;
-                                if (!f.delete()) throw new Fallo(0, false, "no se ha podido quitar del móvil.");
-                                movil.avisa(f);
+                                if (!movil.borra(f)) throw new Fallo(0, false, "no se ha podido quitar del móvil.");
                             } else {
                                 movil.tira(f, album); // Solo ha cambiado de carpeta en OneDrive.
                             }
