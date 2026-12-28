@@ -40,6 +40,15 @@ final class Mudanza {
         return hechas;
     }
 
+    /** Si queda alguna carpeta de las de antes con otras dentro (DCIM/Camera…). */
+    static boolean haceFalta(Graph nube, String carpeta) throws IOException {
+        Graph.Item r = nube.carpeta(carpeta);
+        if (r == null) return false;
+        for (Graph.Item i : nube.hijos(r.id)) if (i.carpeta && i.unidad == null && vieja(i.nombre))
+            for (Graph.Item j : nube.hijos(i.id)) if (j.carpeta) return true;
+        return false;
+    }
+
     private static boolean vieja(String ruta) {
         return VIEJAS.contains(ruta.split("/")[0].toLowerCase(Locale.ROOT));
     }

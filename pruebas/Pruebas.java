@@ -236,7 +236,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -263,6 +263,13 @@ public final class Pruebas {
         }
         Files.delete(t.resolve("DCIM/Camera/a1.jpg")); pon("DCIM/Camera/nueva.jpg", 7, 77); Motor.Resultado r = va(); ok(nube("Camera/nueva.jpg") != null && o.ruta(P + "/Camera/a1.jpg") != null, "sigue plano"); N bo = o.crea(o.ruta(R).id, "Boda", null); o.crea(bo.id, "b.jpg", by(4, 44)); va(); ok(t.resolve("DCIM/Boda/b.jpg").toFile().exists(), "álbum de OneDrive a la galería"); quieto("plano");
         N ex = o.crea(bo.id, "Extra", null); o.crea(ex.id, "e.jpg", by(5, 45)); ve(); ok(nube("Boda/Extra/e.jpg") != null, "lo que ordena el usuario no se toca"); va(); st = new Mem(); nom = new Nombres(); r = va(); es(r.subidas.get(), 0, "reinstalada: no se repite"); pap = plano = false;
+    }
+    static void quedaba() throws Exception { // Mucho subido con las rutas de antes, y otra tanda después de haber ordenado.
+        nuevo(); plano = false; nom = new Nombres(); String[] l = {"2026 Uno", "2026 Dos", "Camera", "CAMPO", "VIAJE", "VIAJE 2026", "Trabajo", "Screenshots"};
+        for (String x : l) for (int i = 0; i < 5; i++) pon("DCIM/" + x + "/f" + i + ".jpg", x.hashCode() % 1000 + i, 80 + i); for (int i = 0; i < 5; i++) { pon("Download/d" + i + ".jpg", 700 + i, 70); pon("Pictures/WeChat/e" + i + ".jpg", 710 + i, 70); pon("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/w" + i + ".jpg", 720 + i, 70); pon("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video/w" + i + ".mp4", 730 + i, 70); }
+        va(); ok(Mudanza.haceFalta(g(), R), "hace falta"); plano = true; prot = true; ve(); prot = false; ok(!Mudanza.haceFalta(g(), R), "ya no");
+        Set<String> hay = new TreeSet<>(); for (N x : o.n.values()) if (o.ruta(R).id.equals(x.padre)) hay.add(x.nombre); Set<String> bien = new TreeSet<>(Arrays.asList(l)); bien.addAll(Arrays.asList("Download", "WeChat", "WhatsApp Images", "WhatsApp Video")); es(hay, bien, "solo álbumes"); quieto("ordenado");
+        N dc = o.crea(o.ruta(R).id, "DCIM", null), ca = o.crea(dc.id, "Camera", null); o.crea(ca.id, "tarde.jpg", by(9, 99)); ok(Mudanza.haceFalta(g(), R), "vuelve a hacer falta"); ve(); ok(nube("Camera/tarde.jpg") != null && nube("DCIM") == null, "se junta con su álbum"); Motor.Resultado r = va(); es(r.bajadas.get() + "/" + r.subidas.get(), "1/0", "solo la que faltaba"); quieto("otra vez ordenado"); plano = false;
     }
     static void sueltos() throws Exception {
         String L = " (no sincronizado)"; nuevo(); plano = true; nom = new Nombres(); guarda.clear(); nuevos = false; mano.add("DCIM/Viaje"); mano.add("DCIM/Camera");

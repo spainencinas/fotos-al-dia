@@ -157,7 +157,7 @@ final class Sincro {
                 }
             } catch (IOException e) { // Solo puede venir de ordenar; no se sincroniza hasta que acabe.
                 r = new Motor.Resultado();
-                r.parada = e instanceof Fallo ? e.getMessage() : "No he podido hablar con OneDrive. ¿Hay internet?";
+                r.parada = e instanceof Fallo ? "Al ordenar las carpetas de OneDrive: " + e.getMessage() : "No he podido hablar con OneDrive. ¿Hay internet?";
             } catch (RuntimeException e) {
                 r = new Motor.Resultado();
                 r.parada = "Error inesperado: " + e;
@@ -171,7 +171,9 @@ final class Sincro {
 
     /** Una vez por carpeta: pasa lo que subieron las versiones 1 a 5 a una carpeta por álbum. */
     private static void ordena(Datos d, Graph g, Movil movil, Memoria mem, Motor.Vista v) throws IOException {
-        if (d.carpeta().equals(d.e.getString("ordenada", ""))) return;
+        // No basta con haberlo hecho una vez: otra versión de la app puede haber vuelto a subir con las rutas de antes.
+        if (d.carpeta().equals(d.e.getString("ordenada", "")) && !Mudanza.haceFalta(g, d.carpeta())
+                && !Mudanza.haceFalta(g, d.papelera())) return;
         Nombres n = d.nombres();
         java.util.Set<String> suyos = movil.albumes().keySet(), todos = new java.util.HashSet<>(suyos);
         n.conoce(d.aMano());

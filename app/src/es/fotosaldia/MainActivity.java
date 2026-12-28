@@ -853,7 +853,7 @@ public final class MainActivity extends Activity {
                 System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + "\n" + datos.e.getString("resumen", ""),
                 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
         c.addView(Pinta.texto(this, "Cuenta: " + datos.e.getString("nombre", "") + "\nCarpeta: " + datos.carpeta() + "\nFotos iguales en los dos sitios: "
-                + Memoria.de(this).cuantas(), 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+                + Memoria.de(this).cuantas() + "\nVersión " + Actualizador.instalada(this), 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
 
         final boolean ninos = datos.opcion("ninos");
         if (!marcha && !ninos) frenos();

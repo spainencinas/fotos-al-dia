@@ -14,7 +14,7 @@ App Android (11 o más) que deja iguales los álbumes elegidos del móvil y una 
 
 - Motor: `Motor.java` y `Cola.java`. Personas: `Caras.java`, `Reconocedor.java`, `Indice.java`, `Buscador.java` y `Mejores.java`.
 - Pruebas contra un OneDrive simulado: `pruebas/Pruebas.java`.
-- Compilar: `VERSION=9 ANDROID_JAR=… JAR_RECURSOS=… LLAVE=… CLAVE_LLAVE=… app/compilar.sh`. Sin lambdas.
+- Compilar: `VERSION=10 ANDROID_JAR=… JAR_RECURSOS=… LLAVE=… CLAVE_LLAVE=… app/compilar.sh`. Sin lambdas.
 - Publicar: subir `fotos-al-dia.apk` y `version.txt` a `main`, con la misma llave de firma. La llave no se sube nunca.
 
 ## De otros
