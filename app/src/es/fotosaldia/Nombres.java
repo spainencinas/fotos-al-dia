@@ -14,6 +14,19 @@ final class Nombres {
     final Map<String, String> todos = new LinkedHashMap<>();
     boolean cambiado;
 
+    /** Lo que se añade en OneDrive al nombre de un álbum que ya no se sincroniza. */
+    static final String SUELTO = " (no sincronizado)";
+
+    /** Si esa carpeta, o alguna de las que la contienen, es de un álbum que ya no se sincroniza. */
+    static boolean suelto(String ruta) {
+        for (String p : ruta.split("/")) if (Motor.clave(p).endsWith(SUELTO)) return true;
+        return false;
+    }
+
+    static String limpio(String carpeta) {
+        return suelto(carpeta) && Motor.clave(carpeta).endsWith(SUELTO) ? carpeta.substring(0, carpeta.length() - SUELTO.length()) : carpeta;
+    }
+
     private String deRuta(String album) {
         String k = Motor.clave(album);
         for (Map.Entry<String, String> e : todos.entrySet()) if (Motor.clave(e.getKey()).equals(k)) return e.getValue();

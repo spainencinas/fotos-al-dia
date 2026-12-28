@@ -443,7 +443,7 @@ final class Visor {
     /** Mantener pulsado un álbum lo oculta. */
     private boolean oculta(final Carpeta c) {
         String al = c.album;
-        if (al == null && ruta().equalsIgnoreCase(datos.carpeta())) al = datos.nombres().deCarpeta(c.nombre);
+        if (al == null && ruta().equalsIgnoreCase(datos.carpeta())) al = datos.nombres().deCarpeta(Nombres.limpio(c.nombre));
         if (al == null) return false;
         final String x = al;
         a.pregunta("¿Ocultar «" + c.nombre + "»?", "Deja de verse en la app. Se sigue sincronizando igual que ahora. Para volver a verlo: Ajustes > Álbumes ocultos.",

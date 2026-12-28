@@ -164,7 +164,7 @@ final class Motor {
 
             // Antes que nada, los nombres de los álbumes del móvil: así una carpeta de OneDrive que se llame igual es la suya.
             Set<String> delMovil = movil.albumes().keySet();
-            for (Carpeta c : arbol.values()) if (c.ruta.indexOf('/') > 0) for (Graph.Item i : c.hijos)
+            for (Carpeta c : arbol.values()) if (c.ruta.indexOf('/') > 0 && !Nombres.suelto(c.ruta)) for (Graph.Item i : c.hijos)
                 if (!i.carpeta && Movil.esFoto(i.nombre)) {
                     el.album(c.ruta); // Una carpeta dentro de otra, hecha por el usuario: conserva su sitio.
                     break;
@@ -179,7 +179,7 @@ final class Motor {
             for (String a : el.aMano()) todos.put(clave(a), a);
             for (Carpeta c : arbol.values()) for (Graph.Item i : c.hijos)
                 if (!i.carpeta && Movil.esFoto(i.nombre)) {
-                    if (c.ruta.isEmpty()) break;
+                    if (c.ruta.isEmpty() || Nombres.suelto(c.ruta)) break;
                     String a = el.album(c.ruta);
                     todos.put(clave(a), a);
                     if (Movil.rutaBuena(a) && !el.decidido(a)) res.nuevos.add(a);
@@ -191,12 +191,21 @@ final class Motor {
                 String album = e.getValue();
                 if (!el.elegido(album)) {
                     // Ya no se sincroniza: se olvida, para que al volver a elegirlo no se borre nada.
+                    // La carpeta que tenía en OneDrive se queda, con el aviso en el nombre.
+                    if (el.decidido(album) && (delMovil.contains(album) || !estado.filas(e.getKey()).isEmpty())) try {
+                        suelta(el.carpeta(album), arbol);
+                    } catch (Fallo f) {
+                        if (f.grave) throw f;
+                        apunta(album + ": no se ha podido cambiar el nombre de su carpeta. Se intentará otra vez.");
+                        continue;
+                    }
                     estado.olvida(e.getKey());
                     continue;
                 }
                 if (!Movil.rutaBuena(album)) continue;
                 actual = album;
                 try {
+                    recoge(el.carpeta(album), arbol);
                     album(album, el.carpeta(album), raiz, arbol, !protegida && el.borra(album));
                 } catch (Fallo f) {
                     if (f.grave) throw f;
@@ -222,6 +231,40 @@ final class Motor {
         if (hondo < 9) for (Graph.Item h : c.hijos) {
             if (h.carpeta) recorre(h, ruta.isEmpty() ? h.nombre : ruta + "/" + h.nombre, arbol, hondo + 1);
         }
+    }
+
+    /** Marca la carpeta de un álbum que ya no se sincroniza. */
+    private void suelta(String carpeta, Map<String, Carpeta> arbol) throws IOException {
+        Carpeta c = arbol.get(clave(carpeta));
+        if (c == null) return;
+        String k = clave(carpeta) + "/";
+        // Si dentro hay otro álbum, cambiarle el nombre lo descolocaría.
+        for (Map.Entry<String, Carpeta> e : arbol.entrySet()) if (e.getKey().startsWith(k)) return;
+        boolean fotos = false;
+        for (Graph.Item i : c.hijos) fotos |= !i.carpeta && Movil.esFoto(i.nombre);
+        if (fotos) renombra(carpeta, carpeta + Nombres.SUELTO, arbol);
+    }
+
+    /** Si el álbum se vuelve a sincronizar, su carpeta recupera el nombre. */
+    private void recoge(String carpeta, Map<String, Carpeta> arbol) throws IOException {
+        if (arbol.containsKey(clave(carpeta + Nombres.SUELTO))) renombra(carpeta + Nombres.SUELTO, carpeta, arbol);
+    }
+
+    private void renombra(String de, String a, Map<String, Carpeta> arbol) throws IOException {
+        Carpeta c = arbol.get(clave(de)), d = arbol.get(clave(a));
+        int p = a.lastIndexOf('/');
+        if (d == null) {
+            nube.mueve(c.item.id, arbol.get(clave(p < 0 ? "" : a.substring(0, p))).item.id, a.substring(p + 1));
+            arbol.remove(clave(de));
+            c.ruta = a;
+            arbol.put(clave(a), c);
+            return;
+        }
+        // Ya hay una con ese nombre: las fotos pasan a ella.
+        for (Graph.Item i : new ArrayList<>(c.hijos)) if (!i.carpeta) nube.mueveLibre(i.id, i.nombre, d.item.id);
+        d.hijos = nube.hijos(d.item.id);
+        if (nube.quitaVacia(c.item)) arbol.remove(clave(de));
+        else c.hijos = nube.hijos(c.item.id);
     }
 
     private String idCarpeta(String album, Graph.Item raiz, Map<String, Carpeta> arbol) throws IOException {

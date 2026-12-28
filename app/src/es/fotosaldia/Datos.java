@@ -143,7 +143,9 @@ final class Datos implements Motor.Eleccion {
         Nombres n = nombres();
         for (String a : ocultos()) {
             String c = n.busca(a);
-            if (c != null) r.add(Motor.clave(carpeta() + "/" + c));
+            if (c == null) continue;
+            r.add(Motor.clave(carpeta() + "/" + c));
+            r.add(Motor.clave(carpeta() + "/" + c + Nombres.SUELTO));
         }
         return r;
     }

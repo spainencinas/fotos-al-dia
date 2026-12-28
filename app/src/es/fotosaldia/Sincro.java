@@ -85,7 +85,7 @@ final class Sincro {
     /** Hace una sincronización entera, o solo los cambios de carpeta, en este hilo. Falso si queda algo por hacer. */
     static boolean haz(final Context c, final boolean cualquierRed, boolean soloCola) {
         final Datos d = new Datos(c);
-        if (!permiso() || d.opcion("soloVer") || !d.conSesion() || d.carpeta().isEmpty() || !soloCola && !listo(d)) return true;
+        if (!permiso() || d.opcion("soloVer") || !d.conSesion() || d.carpeta().isEmpty() || !soloCola && !listo(d) && !porSoltar(c, d)) return true;
         if (!OCUPADO.compareAndSet(false, true)) return false;
         try {
             parar = false;
@@ -367,11 +367,17 @@ final class Sincro {
                 .setTriggerContentUpdateDelay(30000).setTriggerContentMaxDelay(300000).build());
     }
 
+    /** Se han quitado todos los álbumes y falta marcar sus carpetas en OneDrive. */
+    private static boolean porSoltar(Context c, Datos d) {
+        return permiso() && !d.opcion("soloVer") && d.conSesion() && !d.carpeta().isEmpty() && d.aMano().isEmpty()
+                && !Memoria.de(c).albumes().isEmpty();
+    }
+
     /** Una sincronización en cuanto se pueda. */
     static void pronto(Context c) {
         Datos d = new Datos(c);
         JobScheduler s = c.getSystemService(JobScheduler.class);
-        if (listo(d) && d.opcion("auto") && s.getPendingJob(YA) == null)
+        if ((listo(d) || porSoltar(c, d)) && d.opcion("auto") && s.getPendingJob(YA) == null)
             s.schedule(trabajo(c, YA, d.red()).setRequiresCharging(d.opcion("soloCarga")).setPersisted(true).build());
     }
 

@@ -682,7 +682,7 @@ public final class MainActivity extends Activity {
 
     private void pintaAlbumes(final boolean primera, final Map<String, Integer> m, List<String> nuevos, final int alto) {
         nueva("albumes", "Álbumes", primera ? "Marca los álbumes del móvil que quieres tener iguales en OneDrive."
-                : "Los que se sincronizan quedan iguales en el móvil y en OneDrive.");
+                : "Los que se sincronizan quedan iguales en el móvil y en OneDrive. Si quitas uno, sus fotos se quedan en OneDrive y a su carpeta se le añade «(no sincronizado)».");
         if (m.isEmpty()) nota("No hay ningún álbum con fotos.");
         List<String> si = new ArrayList<>(), no = new ArrayList<>();
         for (String a : m.keySet()) if (!nuevos.contains(a) && !datos.oculto(a)) (datos.elegido(a) ? si : no).add(a);
@@ -700,9 +700,9 @@ public final class MainActivity extends Activity {
         }
         final List<Switch> todos = new ArrayList<>();
         if (!si.isEmpty()) apartado("Se sincronizan");
-        for (String a : si) album(a, m.get(a));
+        for (String a : si) album(a, m.get(a), !primera);
         if (!no.isEmpty() && !primera) apartado("No se sincronizan");
-        for (String a : no) todos.add(album(a, m.get(a)));
+        for (String a : no) todos.add(album(a, m.get(a), !primera));
         if (primera && !no.isEmpty()) paso("Marcar todos", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -798,11 +798,12 @@ public final class MainActivity extends Activity {
         return a + "\n" + (n == 0 ? "Está en OneDrive" : n == 1 ? "1 foto" : n + " fotos");
     }
 
-    private Switch album(final String a, int n) {
+    private Switch album(final String a, int n, final boolean yaMismo) {
         Switch s = interruptor(a.substring(a.lastIndexOf('/') + 1), detalle(a, n), datos.elegido(a), new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton b, boolean v) {
                 datos.elige(a, v);
+                if (yaMismo) Sincro.pronto(MainActivity.this);
             }
         });
         ocultar((LinearLayout) ((LinearLayout) s.getParent()).getChildAt(0), a);
