@@ -65,6 +65,7 @@ final class Acceso implements Graph.Llave {
 
     @Override
     public String dame(boolean renovar) throws IOException {
+        if (datos.itinerando()) throw new Fallo(-2, true, Datos.ITINERANCIA);
         synchronized (CERROJO) {
             if (!renovar && permiso != null && System.currentTimeMillis() < caduca) return permiso;
             String s = datos.sesion();

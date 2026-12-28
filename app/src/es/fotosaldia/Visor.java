@@ -75,6 +75,20 @@ final class Visor {
         List<Graph.Item> dame(List<String> rutas);
     }
 
+    /** Lo último que se vio en cada sitio: se enseña al momento mientras se mira si ha cambiado algo. */
+    private static final class Vista {
+        final List<Carpeta> carpetas = new ArrayList<>();
+        final List<Foto> fotos = new ArrayList<>();
+    }
+
+    private static final Map<String, Vista> ANTES = new LinkedHashMap<String, Vista>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Vista> e) {
+            return size() > 40;
+        }
+    };
+    private static final Map<String, int[]> ALTURAS = new java.util.HashMap<>(); // Por dónde iba en cada sitio.
+
     private static final int FILA = 3;
     private static final ExecutorService HILOS = Executors.newFixedThreadPool(4);
     private static final LruCache<String, Bitmap> VISTAS =
@@ -106,6 +120,11 @@ final class Visor {
     private final Map<String, Foto> marcadas = new LinkedHashMap<>();
     private Set<String> enCola = new HashSet<>();
     private BaseAdapter adaptador;
+    private ListView lista;
+    private String deLista;
+    private Dialog abierta;
+    private Vista llega = new Vista();
+    private boolean habia;
     private LinearLayout pie;
     private TextView donde;
 
@@ -199,13 +218,126 @@ final class Visor {
         camino = null;
     }
 
-    static void olvida() {
+    void abreAlbum(String al) {
+        fuente = null;
+        destino = false;
+        enNube = false;
+        marcadas.clear();
+        album = al;
+        pinta();
+    }
+
+    /** Al bloquearse la app, la foto abierta no puede quedarse encima. */
+    void cierra() {
+        if (abierta != null && abierta.isShowing()) abierta.dismiss();
+        abierta = null;
+    }
+
+    static void olvida(android.content.Context c) {
         VISTAS.evictAll();
+        ANTES.clear();
+        ALTURAS.clear();
+        guardadas(c).edit().clear().apply();
+    }
+
+    // --- Listas de carpetas guardadas, para no esperar al abrir la app ---
+
+    private static android.content.SharedPreferences guardadas(android.content.Context c) {
+        return c.getSharedPreferences("carpetas", android.content.Context.MODE_PRIVATE);
+    }
+
+    private String sitio() {
+        if (fuente != null && !destino) return null;
+        if (!enNube) return album == null ? "m" : "a:" + Motor.clave(album);
+        return aqui() == null ? null : "n:" + aqui().id;
+    }
+
+    private static org.json.JSONObject json(Graph.Item i, String abajo) throws org.json.JSONException {
+        return new org.json.JSONObject().put("id", i.id).put("n", i.nombre).put("u", i.unidad).put("a", abajo);
+    }
+
+    private static Graph.Item item(org.json.JSONObject j) throws org.json.JSONException {
+        Graph.Item i = new Graph.Item();
+        i.id = j.getString("id");
+        i.nombre = j.getString("n");
+        i.unidad = j.isNull("u") ? null : j.getString("u");
+        i.carpeta = true;
+        return i;
+    }
+
+    private Vista deAntes(String s) {
+        if (s == null) return null;
+        Vista v = s.equals("m") ? null : ANTES.get(s);
+        if (v != null) return v;
+        if (s.equals("m")) {
+            Map<String, Integer> m = Sincro.albumesDeAntes(datos);
+            if (m == null) return null;
+            v = new Vista();
+            v.carpetas.addAll(albumes(m));
+            return v;
+        }
+        String t = guardadas(a).getString(s, null);
+        if (t == null) return null;
+        try {
+            v = new Vista();
+            org.json.JSONArray l = new org.json.JSONArray(t);
+            for (int k = 0; k < l.length(); k++) {
+                Carpeta x = new Carpeta();
+                x.i = item(l.getJSONObject(k));
+                x.nombre = x.i.nombre;
+                x.abajo = l.getJSONObject(k).optString("a");
+                v.carpetas.add(x);
+            }
+            return v;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
+    private void apunta(String s, Vista v) {
+        if (s == null) return;
+        ANTES.put(s, v);
+        if (!s.startsWith("n:")) return;
+        try {
+            org.json.JSONArray l = new org.json.JSONArray();
+            for (Carpeta x : v.carpetas) l.put(json(x.i, x.abajo));
+            String t = l.toString();
+            if (v.carpetas.isEmpty()) guardadas(a).edit().remove(s).apply();
+            else if (!t.equals(guardadas(a).getString(s, ""))) guardadas(a).edit().putString(s, t).apply();
+        } catch (org.json.JSONException e) {
+            // Solo sirve para ir más deprisa.
+        }
+    }
+
+    private List<Graph.Item> caminoDeAntes() {
+        try {
+            org.json.JSONArray l = new org.json.JSONArray(guardadas(a).getString("c:" + empieza, "[]"));
+            List<Graph.Item> r = new ArrayList<>();
+            for (int k = 0; k < l.length(); k++) r.add(item(l.getJSONObject(k)));
+            return r.isEmpty() ? null : r;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
+    private List<Carpeta> albumes(Map<String, Integer> m) {
+        List<Carpeta> c = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : m.entrySet()) {
+            if (datos.oculto(e.getKey())) continue;
+            Carpeta x = new Carpeta();
+            x.album = e.getKey();
+            x.nombre = x.album.substring(x.album.lastIndexOf('/') + 1);
+            x.abajo = e.getValue() + " · " + x.album;
+            c.add(x);
+        }
+        return c;
     }
 
     // --- Pantalla ---
 
     void pinta() {
+        if (lista != null && deLista != null && lista.getChildCount() > 0)
+            ALTURAS.put(deLista, new int[]{lista.getFirstVisiblePosition(), lista.getChildAt(0).getTop()});
         LinearLayout c = a.libre("fotos");
         int m = Pinta.dp(a, 12);
         LinearLayout alto = Pinta.columna(a);
@@ -250,6 +382,14 @@ final class Visor {
                 if (n < filas.size() && filas.get(n) instanceof Carpeta) entra((Carpeta) filas.get(n));
             }
         });
+        l.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> x, View v, int n, long id) {
+                if (n >= filas.size() || !(filas.get(n) instanceof Carpeta) || ninos || destino) return false;
+                return oculta((Carpeta) filas.get(n));
+            }
+        });
+        lista = l;
         c.addView(l, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         pie = Pinta.columna(a);
         pie.setPadding(m, 0, m, m / 2);
@@ -300,6 +440,24 @@ final class Visor {
         pinta();
     }
 
+    /** Mantener pulsado un álbum lo oculta. */
+    private boolean oculta(final Carpeta c) {
+        String al = c.album;
+        if (al == null && ruta().equalsIgnoreCase(datos.carpeta())) al = datos.nombres().deCarpeta(c.nombre);
+        if (al == null) return false;
+        final String x = al;
+        a.pregunta("¿Ocultar «" + c.nombre + "»?", "Deja de verse en la app. Se sigue sincronizando igual que ahora. Para volver a verlo: Ajustes > Álbumes ocultos.",
+                "Ocultar", new Runnable() {
+                    @Override
+                    public void run() {
+                        datos.oculta(x, true);
+                        ANTES.clear();
+                        carga();
+                    }
+                });
+        return true;
+    }
+
     private String ruta() {
         StringBuilder s = new StringBuilder();
         if (camino != null) for (int i = 1; i < camino.size(); i++) s.append(i > 1 ? "/" : "").append(camino.get(i).nombre);
@@ -314,13 +472,31 @@ final class Visor {
 
     private void carga() {
         final int mia = ++vez;
+        if (enNube && camino == null && (fuente == null || destino)) {
+            camino = caminoDeAntes();
+            if (camino != null) tope = ninos ? camino.size() - 1 : 0;
+        }
         carpetas.clear();
         fotos.clear();
-        estado = "Cargando…";
+        llega = new Vista();
+        String s = sitio();
+        Vista v = deAntes(s);
+        habia = v != null && (!v.carpetas.isEmpty() || !v.fotos.isEmpty());
+        if (habia) {
+            // La lista guardada puede ser de antes de ocultar alguno.
+            Set<String> no = enNube && ruta().equalsIgnoreCase(datos.carpeta()) ? datos.carpetasOcultas() : new HashSet<String>();
+            for (Carpeta x : v.carpetas)
+                if (x.album != null ? !datos.oculto(x.album) : !no.contains(Motor.clave(ruta() + "/" + x.nombre))) carpetas.add(x);
+            fotos.addAll(v.fotos);
+        }
+        estado = habia ? "" : "Cargando…";
         enCola = new HashSet<>();
         for (Cola.Orden o : Memoria.de(a).ordenes())
             enCola.add(o.album == null ? o.id : Motor.clave(o.album + "|" + o.nombre));
         repinta();
+        deLista = s;
+        int[] y = habia ? ALTURAS.get(s) : null;
+        if (y != null) lista.setSelectionFromTop(y[0], y[1]);
         final boolean nube = enNube;
         final Fuente fu = destino ? null : fuente;
         final String al = album;
@@ -333,6 +509,19 @@ final class Visor {
                     else if (nube) deNube(mia);
                     else delMovil(mia, al);
                 } catch (Fallo f) {
+                    if (f.codigo == 404 && nube && fu == null) { // La carpeta guardada ya no está: se busca otra vez.
+                        h.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (mia != vez) return;
+                                guardadas(a).edit().clear().commit();
+                                ANTES.clear();
+                                camino = null;
+                                carga();
+                            }
+                        });
+                        return;
+                    }
                     fin = f.codigo == 403 ? "Esta cuenta no tiene permiso para ver esa carpeta." : f.getMessage();
                 } catch (IOException e) {
                     fin = "No he podido hablar con OneDrive. ¿Hay internet?";
@@ -349,8 +538,21 @@ final class Visor {
             @Override
             public void run() {
                 if (mia != vez) return;
-                carpetas.addAll(c);
-                fotos.addAll(f);
+                llega.carpetas.addAll(c);
+                llega.fotos.addAll(f);
+                if (!habia) {
+                    carpetas.addAll(c);
+                    fotos.addAll(f);
+                } else if (fin == null) return; // Se cambia todo de una vez, al final.
+                if (fin != null && fin.isEmpty()) {
+                    apunta(sitio(), llega);
+                    if (habia) {
+                        carpetas.clear();
+                        carpetas.addAll(llega.carpetas);
+                        fotos.clear();
+                        fotos.addAll(llega.fotos);
+                    }
+                }
                 if (fin != null) estado = !fin.isEmpty() ? fin : carpetas.isEmpty() && fotos.isEmpty() ? "No hay fotos aquí." : "";
                 repinta();
             }
@@ -360,11 +562,15 @@ final class Visor {
     private void deFuente(int mia, Fuente f) {
         List<String> r = new ArrayList<>();
         List<Foto> l = new ArrayList<>();
+        Set<String> no = datos.carpetasOcultas();
+        int n = 0;
         for (Graph.Item i : f.dame(r)) {
             Foto x = new Foto();
             x.i = i;
-            x.ruta = r.get(l.size());
-            l.add(x);
+            x.ruta = r.get(n++);
+            boolean fuera = false;
+            for (String o : no) fuera |= (Motor.clave(x.ruta) + "/").startsWith(o + "/");
+            if (!fuera) l.add(x);
         }
         suma(mia, new ArrayList<Carpeta>(), l, null);
     }
@@ -374,13 +580,7 @@ final class Visor {
         List<Carpeta> c = new ArrayList<>();
         List<Foto> l = new ArrayList<>();
         if (al == null) {
-            for (Map.Entry<String, Integer> e : m.albumes().entrySet()) {
-                Carpeta x = new Carpeta();
-                x.album = e.getKey();
-                x.nombre = x.album.substring(x.album.lastIndexOf('/') + 1);
-                x.abajo = e.getValue() + " · " + x.album;
-                c.add(x);
-            }
+            c.addAll(albumes(Sincro.albumes(a)));
         } else {
             for (File f : m.fotos(al)) {
                 Foto x = new Foto();
@@ -406,6 +606,13 @@ final class Visor {
             List<Graph.Item> c = g.camino(empieza);
             if (c == null && ninos) throw new Fallo(0, false, "No encuentro la carpeta «" + empieza + "» en esta cuenta.");
             final List<Graph.Item> n = c == null ? g.camino("") : c;
+            if (c != null) try {
+                org.json.JSONArray l = new org.json.JSONArray();
+                for (Graph.Item i : c) l.put(json(i, null));
+                guardadas(a).edit().putString("c:" + empieza, l.toString()).apply();
+            } catch (org.json.JSONException e) {
+                // Solo sirve para ir más deprisa.
+            }
             h.post(new Runnable() {
                 @Override
                 public void run() {
@@ -419,11 +626,13 @@ final class Visor {
         }
         Graph.Item d = aqui();
         String r = ruta(), sig = null;
+        Set<String> no = r.equalsIgnoreCase(datos.carpeta()) ? datos.carpetasOcultas() : new HashSet<String>();
         do {
             Graph.Pagina p = g.pagina(d, sig);
             List<Carpeta> c = new ArrayList<>();
             List<Foto> l = new ArrayList<>();
             for (Graph.Item i : p.items) {
+                if (i.carpeta && no.contains(Motor.clave(r + "/" + i.nombre))) continue;
                 if (i.carpeta) {
                     Carpeta x = new Carpeta();
                     x.i = i;
@@ -495,6 +704,12 @@ final class Visor {
                 @Override
                 public void onClick(View v) {
                     recupera();
+                }
+            });
+            boton("Compartir (" + n + ")", false, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Compartir.comparte(a, datos, new ArrayList<>(marcadas.values()));
                 }
             });
             boton("Llevar a otra carpeta (" + n + ")", !enPapelera(), new View.OnClickListener() {
@@ -828,7 +1043,7 @@ final class Visor {
                     if (f.f != null) {
                         Size s = new Size(320, 320);
                         r = f.video() ? ThumbnailUtils.createVideoThumbnail(f.f, s, null) : ThumbnailUtils.createImageThumbnail(f.f, s, null);
-                    } else {
+                    } else if (!datos.itinerando()) {
                         if (f.i.mini == null && f.i.media == null) Sincro.nube(datos).miniatura(f.i);
                         String u = buena && f.i.media != null ? f.i.media : f.i.mini;
                         if (u != null) {
@@ -860,11 +1075,129 @@ final class Visor {
         final List<Foto> l = new ArrayList<>(fotos);
         final Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         a.protege(d.getWindow());
+        abierta = d;
         final FrameLayout c = new FrameLayout(a);
         c.setBackgroundColor(0xFF000000);
         d.setContentView(c);
-        final int[] n = {l.indexOf(f)};
-        c.setOnTouchListener(new View.OnTouchListener() {
+        muestra(c, l, new int[]{l.indexOf(f)}, d);
+        d.show();
+    }
+
+    private void pasa(FrameLayout c, List<Foto> l, int[] n, Dialog d, int cuanto) {
+        int m = n[0] + cuanto;
+        if (m < 0 || m >= l.size()) return;
+        n[0] = m;
+        muestra(c, l, n, d);
+    }
+
+    private static Bitmap deArchivo(File f, final int lado) throws IOException {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(f), new ImageDecoder.OnHeaderDecodedListener() {
+            @Override
+            public void onHeaderDecoded(ImageDecoder x, ImageDecoder.ImageInfo i, ImageDecoder.Source s) {
+                int w = i.getSize().getWidth(), h = i.getSize().getHeight(), mayor = Math.max(w, h);
+                if (mayor > lado) x.setTargetSize(Math.max(1, (int) ((long) w * lado / mayor)), Math.max(1, (int) ((long) h * lado / mayor)));
+            }
+        });
+    }
+
+    private void muestra(final FrameLayout c, final List<Foto> l, final int[] n, final Dialog d) {
+        final int mia = n[0];
+        final Foto f = l.get(mia);
+        c.removeAllViews();
+        final LinearLayout botones = new LinearLayout(a);
+        final TextView t = Pinta.texto(a, f.nombre(), 14, Pinta.TEXTO, false);
+        final Lupa v = new Lupa(a, new Lupa.Gestos() {
+            private boolean pedida = f.f != null || f.video(); // Las del móvil ya se abren con detalle.
+
+            @Override
+            public void pasa(int cuanto) {
+                Visor.this.pasa(c, l, n, d, cuanto);
+            }
+
+            @Override
+            public void cierra() {
+                d.dismiss();
+            }
+
+            @Override
+            public void toca() {
+                int q = botones.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE;
+                botones.setVisibility(q);
+                t.setVisibility(q);
+            }
+
+            @Override
+            public void cerca() {
+                if (pedida) return;
+                pedida = true;
+                detalle(f, c, n, mia, d);
+            }
+        });
+        v.setTag("foto");
+        v.setContentDescription(f.nombre());
+        String k = f.clave() + (f.f != null ? f.f.lastModified() : "" + f.i.etag);
+        v.setImageBitmap(VISTAS.get(k));
+        c.addView(v, new FrameLayout.LayoutParams(-1, -1));
+        int m = Pinta.dp(a, 16);
+        t.setPadding(m, m, m, m * 2);
+        t.setShadowLayer(6, 0, 0, 0xFF000000);
+        c.addView(t, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        botones.setPadding(m, m * 2, m, 0);
+        if (!ninos) { // En el modo niños las fotos solo se ven.
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.rightMargin = m / 2;
+            botones.addView(Pinta.boton(a, "Compartir", true, new View.OnClickListener() {
+                @Override
+                public void onClick(View x) {
+                    Compartir.comparte(a, datos, Collections.singletonList(f));
+                }
+            }), p);
+        }
+        botones.addView(Pinta.boton(a, "Cerrar", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View x) {
+                d.dismiss();
+            }
+        }));
+        c.addView(botones, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap b = null;
+                String video = null, error = null;
+                try {
+                    if (f.video()) video = f.f != null ? Uri.fromFile(f.f).toString() : Sincro.nube(datos).video(f.i);
+                    else if (f.f != null) b = deArchivo(f.f, 3600);
+                    else {
+                        Graph g = Sincro.nube(datos);
+                        String u = g.grande(f.i);
+                        byte[] x = u == null ? null : g.imagen(u);
+                        if (x != null) b = BitmapFactory.decodeByteArray(x, 0, x.length);
+                    }
+                    if (b == null && video == null) error = "No se puede ver.";
+                } catch (IOException | RuntimeException e) {
+                    error = e instanceof Fallo ? e.getMessage() : "No se ha podido cargar.";
+                }
+                final Bitmap img = b;
+                final String vid = video, mal = error;
+                h.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (mia != n[0] || !d.isShowing()) return;
+                        if (img != null && !"detalle".equals(v.getTag())) v.setImageBitmap(img);
+                        if (mal != null) t.setText(f.nombre() + "\n" + mal);
+                        if (vid != null) video(c, l, n, d, vid);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void video(final FrameLayout c, final List<Foto> l, final int[] n, final Dialog d, String vid) {
+        final VideoView p = new VideoView(a);
+        final MediaController mc = new MediaController(d.getContext());
+        p.setMediaController(mc);
+        p.setOnTouchListener(new View.OnTouchListener() {
             private float x, y;
 
             @Override
@@ -876,73 +1209,48 @@ final class Visor {
                     float dx = e.getX() - x, dy = e.getY() - y;
                     int s = Pinta.dp(a, 60);
                     if (dy > 2 * s && Math.abs(dx) < dy) d.dismiss();
-                    else if (Math.abs(dx) > s && Math.abs(dx) > Math.abs(dy)) {
-                        int m = n[0] + (dx < 0 ? 1 : -1);
-                        if (m >= 0 && m < l.size()) muestra(c, l.get(n[0] = m), n, d);
-                    }
+                    else if (Math.abs(dx) > s && Math.abs(dx) > Math.abs(dy)) pasa(c, l, n, d, dx < 0 ? 1 : -1);
+                    else if (mc.isShowing()) mc.hide();
+                    else mc.show();
                 }
                 return true;
             }
         });
-        muestra(c, l.get(n[0]), n, d);
-        d.show();
+        c.addView(p, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        p.setVideoURI(Uri.parse(vid));
+        p.start();
     }
 
-    private void muestra(final FrameLayout c, final Foto f, final int[] n, final Dialog d) {
-        final int mia = n[0];
-        c.removeAllViews();
-        final ImageView v = new ImageView(a);
-        v.setContentDescription(f.nombre());
-        String k = f.clave() + (f.f != null ? f.f.lastModified() : "" + f.i.etag);
-        v.setImageBitmap(VISTAS.get(k));
-        c.addView(v, new FrameLayout.LayoutParams(-1, -1));
-        final TextView t = Pinta.texto(a, f.nombre(), 14, Pinta.TEXTO, false);
-        int m = Pinta.dp(a, 16);
-        t.setPadding(m, m, m, m);
-        t.setShadowLayer(6, 0, 0, 0xFF000000);
-        c.addView(t, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+    /** Al ampliar una foto de OneDrive se trae la original, para verla con detalle. No se queda en el móvil. */
+    private void detalle(final Foto f, final FrameLayout c, final int[] n, final int mia, final Dialog d) {
+        if (!Sincro.redVale(a, "wifi") && !Sincro.redVale(a, datos.red())) return;
         new Thread(new Runnable() {
             @Override
             public void run() {
-                Bitmap b = null;
-                String video = null, error = null;
+                File x = null;
                 try {
-                    if (f.video()) video = f.f != null ? Uri.fromFile(f.f).toString() : Sincro.nube(datos).video(f.i);
-                    else if (f.f != null) b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(f.f), new ImageDecoder.OnHeaderDecodedListener() {
+                    Graph.Item i = f.i;
+                    if (i.tam == 0 && i.unidad == null) i = Sincro.nube(datos).ficha(i.id);
+                    if (i == null || i.tam == 0 || i.tam > 40L << 20) return;
+                    x = Compartir.trae(a, Sincro.nube(datos), i);
+                    final Bitmap b = deArchivo(x, 3600);
+                    h.post(new Runnable() {
                         @Override
-                        public void onHeaderDecoded(ImageDecoder x, ImageDecoder.ImageInfo i, ImageDecoder.Source s) {
-                            int mayor = Math.max(i.getSize().getWidth(), i.getSize().getHeight());
-                            if (mayor > 2400) x.setTargetSampleSize((mayor + 2399) / 2400);
+                        public void run() {
+                            View v = c.getChildAt(0);
+                            if (mia != n[0] || !d.isShowing() || !(v instanceof Lupa)) return;
+                            v.setTag("detalle");
+                            ((Lupa) v).setImageBitmap(b);
                         }
                     });
-                    else {
-                        Graph g = Sincro.nube(datos);
-                        String u = g.grande(f.i);
-                        byte[] x = u == null ? null : g.imagen(u);
-                        if (x != null) b = BitmapFactory.decodeByteArray(x, 0, x.length);
-                    }
-                    if (b == null && video == null) error = "No se puede ver.";
                 } catch (IOException | RuntimeException e) {
-                    error = "No se ha podido cargar.";
-                }
-                final Bitmap img = b;
-                final String vid = video, mal = error;
-                h.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (mia != n[0] || !d.isShowing()) return;
-                        if (img != null) v.setImageBitmap(img);
-                        if (mal != null) t.setText(f.nombre() + "\n" + mal);
-                        if (vid != null) {
-                            VideoView p = new VideoView(a);
-                            MediaController mc = new MediaController(d.getContext());
-                            p.setMediaController(mc);
-                            c.addView(p, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-                            p.setVideoURI(Uri.parse(vid));
-                            p.start();
-                        }
+                    // Se queda la que ya se ve.
+                } finally {
+                    if (x != null) {
+                        x.delete();
+                        x.getParentFile().delete();
                     }
-                });
+                }
             }
         }).start();
     }

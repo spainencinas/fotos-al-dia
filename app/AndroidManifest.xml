@@ -75,6 +75,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Fotos de OneDrive al compartirlas. Cerrado: solo lee cada foto quien la recibe. -->
+        <provider
+            android:name=".Compartir"
+            android:authorities="es.fotosaldia.compartir"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service android:name=".SincroService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".SincroJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>

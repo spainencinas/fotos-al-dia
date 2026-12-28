@@ -20,7 +20,7 @@ final class Nombres {
         return null;
     }
 
-    private String deCarpeta(String carpeta) {
+    String deCarpeta(String carpeta) {
         String k = Motor.clave(carpeta);
         for (Map.Entry<String, String> e : todos.entrySet()) if (Motor.clave(e.getValue()).equals(k)) return e.getKey();
         return null;
@@ -29,6 +29,11 @@ final class Nombres {
     private void pon(String album, String carpeta) {
         todos.put(album, carpeta);
         cambiado = true;
+    }
+
+    /** Como carpeta, pero sin ponerle nombre si no lo tiene. */
+    String busca(String album) {
+        return deRuta(album);
     }
 
     void conoce(Collection<String> albumes) {

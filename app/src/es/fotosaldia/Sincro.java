@@ -73,6 +73,7 @@ final class Sincro {
 
     /** Si la conexión de ahora es de las que el usuario permite. */
     static boolean redVale(Context c, String red) {
+        if (new Datos(c).itinerando()) return false;
         ConnectivityManager m = c.getSystemService(ConnectivityManager.class);
         NetworkCapabilities n = m.getNetworkCapabilities(m.getActiveNetwork());
         if (n == null) return false;
@@ -99,9 +100,9 @@ final class Sincro {
                 public synchronized boolean seguir() {
                     if (parar) return false;
                     long t = System.currentTimeMillis();
-                    if (!cualquierRed && t - mirado > 3000) {
+                    if (t - mirado > 3000) {
                         mirado = t;
-                        vale = redVale(c, red);
+                        vale = cualquierRed ? !d.itinerando() : redVale(c, red);
                     }
                     return vale;
                 }
@@ -197,8 +198,8 @@ final class Sincro {
         if (deNube != null) d.e.edit().putString("nube_nuevos", new JSONArray(deNube).toString()).apply();
         else deNube = lista(d, "nube_nuevos");
         Map<String, String> m = new TreeMap<>();
-        for (String a : deNube) if (!d.decidido(a)) m.put(Motor.clave(a), a);
-        for (String a : movil(c).albumes().keySet()) if (!d.decidido(a)) m.put(Motor.clave(a), a);
+        for (String a : deNube) if (!d.decidido(a) && !d.oculto(a)) m.put(Motor.clave(a), a);
+        for (String a : albumes(c).keySet()) if (!d.decidido(a) && !d.oculto(a)) m.put(Motor.clave(a), a);
         List<String> l = new ArrayList<>(m.values()), antes = lista(d, "avisados"), sin = new ArrayList<>(l);
         sin.removeAll(antes);
         d.e.edit().putString("nuevos", new JSONArray(l).toString()).putString("avisados", new JSONArray(l).toString()).apply();
@@ -215,6 +216,39 @@ final class Sincro {
                     .setContentText(t + ". Toca para decidir").setContentIntent(p).setAutoCancel(true)
                     .setVisibility(Notification.VISIBILITY_PRIVATE).build());
         }
+        return l;
+    }
+
+    /** Los álbumes del móvil, mirados ahora. Se apuntan para enseñarlos al momento la próxima vez. */
+    static Map<String, Integer> albumes(Context c) {
+        Map<String, Integer> m = movil(c).albumes();
+        Datos d = new Datos(c);
+        String t = new JSONObject(m).toString();
+        if (!t.equals(d.e.getString("albumes", ""))) d.e.edit().putString("albumes", t).apply();
+        return m;
+    }
+
+    /** Los de la última vez, sin esperar. Null si nunca se han mirado. */
+    static Map<String, Integer> albumesDeAntes(Datos d) {
+        String t = d.e.getString("albumes", null);
+        if (t == null) return null;
+        Map<String, Integer> m = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        try {
+            JSONObject j = new JSONObject(t);
+            for (Iterator<String> i = j.keys(); i.hasNext(); ) {
+                String k = i.next();
+                m.put(k, j.getInt(k));
+            }
+        } catch (JSONException e) {
+            return null;
+        }
+        return m;
+    }
+
+    /** Álbumes nuevos por los que falta decidir, según lo último que se miró. */
+    static List<String> pendientes(Datos d) {
+        List<String> l = new ArrayList<>();
+        for (String a : lista(d, "nuevos")) if (!d.decidido(a) && !d.oculto(a)) l.add(a);
         return l;
     }
 
@@ -285,8 +319,11 @@ final class Sincro {
     private static JobInfo.Builder trabajo(Context c, int id, String red) {
         JobInfo.Builder b = new JobInfo.Builder(id, new ComponentName(c, SincroJob.class));
         if (red == null) return b;
-        if (red.equals("ambas")) return b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
-        return b.setRequiredNetwork(new NetworkRequest.Builder()
+        boolean sin = new Datos(c).opcion("sinItinerancia");
+        if (red.equals("ambas")) return b.setRequiredNetworkType(sin ? JobInfo.NETWORK_TYPE_NOT_ROAMING : JobInfo.NETWORK_TYPE_ANY);
+        NetworkRequest.Builder q = new NetworkRequest.Builder();
+        if (sin && red.equals("datos")) q.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING);
+        return b.setRequiredNetwork(q
                 .addTransportType(red.equals("wifi") ? NetworkCapabilities.TRANSPORT_WIFI : NetworkCapabilities.TRANSPORT_CELLULAR)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build());

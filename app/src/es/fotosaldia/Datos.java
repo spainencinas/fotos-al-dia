@@ -2,6 +2,8 @@ package es.fotosaldia;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -24,14 +26,16 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /** Configuración. Todo vive en la carpeta privada de la app; la sesión, además, cifrada con el chip del móvil. */
 final class Datos implements Motor.Eleccion {
-    static final String[] OPCIONES = {"borrados", "soloCarga", "caras", "huella", "auto", "capturas", "ninos", "soloVer"};
-    static final Set<String> DE_SERIE = new HashSet<>(Arrays.asList("borrados", "huella", "auto", "capturas"));
+    static final String[] OPCIONES = {"borrados", "soloCarga", "caras", "huella", "auto", "capturas", "ninos", "soloVer", "sinItinerancia"};
+    static final Set<String> DE_SERIE = new HashSet<>(Arrays.asList("borrados", "huella", "auto", "capturas", "sinItinerancia"));
     private static final String LLAVE = "fotosaldia";
 
     final SharedPreferences p; // Lo que va en la copia.
+    private final Context ctx;
     final SharedPreferences e; // Sesión, última vez, avisos: no va en la copia.
 
     Datos(Context c) {
+        ctx = c.getApplicationContext() == null ? c : c.getApplicationContext();
         p = c.getSharedPreferences("ajustes", Context.MODE_PRIVATE);
         e = c.getSharedPreferences("estado", Context.MODE_PRIVATE);
     }
@@ -80,6 +84,16 @@ final class Datos implements Motor.Eleccion {
         return p.getString("red", "wifi");
     }
 
+    /** Se está usando la red de otro país y el usuario no quiere gastar datos allí. */
+    boolean itinerando() {
+        if (!opcion("sinItinerancia")) return false;
+        ConnectivityManager m = ctx.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = m.getNetworkCapabilities(m.getActiveNetwork());
+        return n != null && !n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !n.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING);
+    }
+
+    static final String ITINERANCIA = "Estás en itinerancia y la app no gasta datos. Se puede cambiar en Ajustes.";
+
     static boolean redBuena(String r) {
         return r.equals("wifi") || r.equals("datos") || r.equals("ambas");
     }
@@ -104,6 +118,34 @@ final class Datos implements Motor.Eleccion {
     @Override
     public boolean decidido(String album) {
         return elegido(album) || contiene("no", Motor.clave(album));
+    }
+
+    /** Oculto en la app; no cambia si se sincroniza. */
+    boolean oculto(String album) {
+        return contiene("ocultos", Motor.clave(album));
+    }
+
+    Set<String> ocultos() {
+        return lista("ocultos");
+    }
+
+    void oculta(String album, boolean v) {
+        String k = Motor.clave(album);
+        Set<String> l = lista("ocultos");
+        for (String s : lista("ocultos")) if (Motor.clave(s).equals(k)) l.remove(s);
+        if (v) l.add(album);
+        p.edit().putStringSet("ocultos", l).commit();
+    }
+
+    /** Carpetas de OneDrive de los álbumes ocultos, en minúsculas. */
+    Set<String> carpetasOcultas() {
+        Set<String> r = new HashSet<>();
+        Nombres n = nombres();
+        for (String a : ocultos()) {
+            String c = n.busca(a);
+            if (c != null) r.add(Motor.clave(carpeta() + "/" + c));
+        }
+        return r;
     }
 
     private boolean contiene(String lista, String k) {
@@ -175,7 +217,7 @@ final class Datos implements Motor.Eleccion {
         try {
             JSONObject j = new JSONObject().put("version", 2).put("cliente", cliente()).put("base", base())
                     .put("movil", movil()).put("red", red()).put("archivo", archivo()).put("codigo", p.getString("codigo", ""))
-                    .put("si", new JSONArray(lista("si"))).put("no", new JSONArray(lista("no")));
+                    .put("si", new JSONArray(lista("si"))).put("no", new JSONArray(lista("no"))).put("ocultos", new JSONArray(lista("ocultos")));
             for (String o : OPCIONES) j.put(o, opcion(o));
             j.put("nombres", new JSONObject(p.getString("nombres", "{}")));
             return j.toString();
@@ -207,10 +249,10 @@ final class Datos implements Motor.Eleccion {
                 throw new IOException("El archivo no es válido.");
             SharedPreferences.Editor x = p.edit().clear().putString("cliente", cl).putString("base", ba).putString("movil", mo)
                     .putString("red", re).putString("archivo", j.optString("archivo")).putString("codigo", j.optString("codigo"));
-            for (String l : new String[]{"si", "no"}) {
+            for (String l : new String[]{"si", "no", "ocultos"}) {
                 Set<String> s = new HashSet<>();
-                JSONArray a = j.getJSONArray(l);
-                for (int i = 0; i < a.length(); i++) if (Movil.rutaBuena(a.getString(i))) s.add(a.getString(i));
+                JSONArray a = j.optJSONArray(l);
+                if (a != null) for (int i = 0; i < a.length(); i++) if (Movil.rutaBuena(a.getString(i))) s.add(a.getString(i));
                 x.putStringSet(l, s);
             }
             for (String o : OPCIONES) x.putBoolean(o, j.optBoolean(o, DE_SERIE.contains(o)));

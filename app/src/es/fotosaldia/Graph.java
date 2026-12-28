@@ -457,7 +457,7 @@ class Graph {
     }
 
     private void bajaUna(Item i, File destino, boolean renovar) throws IOException {
-        String url = base + "/me/drive/items/" + i.id + "/content";
+        String url = base + lugar(i) + "/content";
         boolean conLlave = true;
         for (int salto = 0; salto < 5; salto++) {
             HttpURLConnection c = abre(url);

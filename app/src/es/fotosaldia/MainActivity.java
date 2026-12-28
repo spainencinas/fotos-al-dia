@@ -105,6 +105,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         vista = alaVista = true;
         Sincro.versiones(this, false);
+        Compartir.limpia(this);
         if (abierta && SystemClock.elapsedRealtime() - salida > 60000) abierta = padres = false;
         if (entra()) abre();
         else pideHuella();
@@ -126,6 +127,7 @@ public final class MainActivity extends Activity {
     }
 
     private void pideHuella() {
+        if (visor != null) visor.cierra();
         nueva("cerrada", "Fotos al día", null);
         caja.addView(Pinta.boton(this, "Abrir con la huella", true, new View.OnClickListener() {
             @Override
@@ -271,7 +273,7 @@ public final class MainActivity extends Activity {
             personas();
             return;
         }
-        if (pantalla.equals("familia") || pantalla.equals("nombre") && !datos.movil().isEmpty()) {
+        if (pantalla.equals("ocultos") || pantalla.equals("familia") || pantalla.equals("nombre") && !datos.movil().isEmpty()) {
             ajustes();
             return;
         }
@@ -328,7 +330,8 @@ public final class MainActivity extends Activity {
     }
 
     void buscaCaras() {
-        if (Sincro.redVale(this, datos.red())) SincroService.arranca(this, false, true);
+        if (datos.itinerando()) di(Datos.ITINERANCIA);
+        else if (Sincro.redVale(this, datos.red())) SincroService.arranca(this, false, true);
         else pregunta("Ahora no hay " + nombreRed(datos.red()), "Se bajan miniaturas de todas las fotos. ¿Hacerlo con la conexión que haya?", "Sí", new Runnable() {
             @Override
             public void run() {
@@ -558,7 +561,7 @@ public final class MainActivity extends Activity {
                     datos.e.edit().putString("unidad", id).putString("nombre", o == null ? "" : o.optString("displayName"))
                             .remove("parada").commit();
                     visor = null;
-                    Visor.olvida();
+                    Visor.olvida(MainActivity.this);
                     return null;
                 } catch (Fallo f) {
                     return f.getMessage();
@@ -644,67 +647,147 @@ public final class MainActivity extends Activity {
 
     private void albumes() {
         final boolean primera = datos.aMano().isEmpty();
-        nueva("albumes", "Álbumes", primera ? "Marca los álbumes del móvil que quieres tener iguales en OneDrive."
-                : "Los que se sincronizan quedan iguales en el móvil y en OneDrive.");
-        final TextView t = nota("Buscando álbumes…");
+        final Map<String, Integer> antes = Sincro.albumesDeAntes(datos);
+        final List<String> nuevosAntes = Sincro.pendientes(datos);
+        if (antes != null) completa(antes, nuevosAntes);
+        // Lo que ya se sabe se enseña al momento; si al mirar otra vez hay cambios, se pone al día sin moverse del sitio.
+        if (antes != null && !antes.isEmpty()) pintaAlbumes(primera, antes, nuevosAntes, pantalla.equals("albumes") ? alto() : 0);
+        else {
+            nueva("albumes", "Álbumes", null);
+            nota("Buscando álbumes…");
+        }
         fondo(new Trabajo<Map<String, Integer>>() {
             private List<String> nuevos;
 
             @Override
             public Map<String, Integer> haz() {
-                Map<String, Integer> m = Sincro.movil(MainActivity.this).albumes();
+                Map<String, Integer> m = Sincro.albumes(MainActivity.this);
                 nuevos = Sincro.nuevos(MainActivity.this, null, false);
-                for (String a : datos.aMano()) if (!m.containsKey(a)) m.put(a, 0);
-                for (String a : nuevos) if (!m.containsKey(a)) m.put(a, 0);
-                for (String a : Sincro.lista(datos, "nube_nuevos")) if (!m.containsKey(a)) m.put(a, 0);
+                completa(m, nuevos);
                 return m;
             }
 
             @Override
-            public void listo(final Map<String, Integer> m) {
-                caja.removeView(t);
-                if (m.isEmpty()) nota("No hay ningún álbum con fotos.");
-                List<String> si = new ArrayList<>(), no = new ArrayList<>();
-                for (String a : m.keySet()) if (!nuevos.contains(a)) (datos.elegido(a) ? si : no).add(a);
-                Comparator<String> porFotos = new Comparator<String>() {
-                    @Override
-                    public int compare(String a, String b) {
-                        return m.get(b) - m.get(a);
-                    }
-                };
-                Collections.sort(si, porFotos);
-                Collections.sort(no, porFotos);
-                if (!nuevos.isEmpty()) {
-                    apartado("Nuevos, por decidir");
-                    for (String a : nuevos) nuevo(a, m.get(a));
-                }
-                final List<Switch> todos = new ArrayList<>();
-                if (!si.isEmpty()) apartado("Se sincronizan");
-                for (String a : si) album(a, m.get(a));
-                if (!no.isEmpty() && !primera) apartado("No se sincronizan");
-                for (String a : no) todos.add(album(a, m.get(a)));
-                if (primera && !no.isEmpty()) paso("Marcar todos", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        for (Switch s : todos) s.setChecked(true);
-                    }
-                }, false);
-                paso("Listo", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (datos.aMano().isEmpty()) {
-                            di("Marca al menos un álbum");
-                            return;
-                        }
-                        // Lo que se ha visto y no se ha marcado es que no; los que salgan después, se preguntan.
-                        if (primera) for (String a : m.keySet()) if (!datos.elegido(a)) datos.elige(a, false);
-                        Sincro.programa(MainActivity.this, false);
-                        Sincro.pronto(MainActivity.this);
-                        inicio();
-                    }
-                }, true);
+            public void listo(Map<String, Integer> m) {
+                if (antes == null || antes.isEmpty() || !m.equals(antes) || !nuevos.equals(nuevosAntes)) pintaAlbumes(primera, m, nuevos, alto());
             }
         });
+    }
+
+    private void completa(Map<String, Integer> m, List<String> nuevos) {
+        for (String a : datos.aMano()) if (!m.containsKey(a)) m.put(a, 0);
+        for (String a : nuevos) if (!m.containsKey(a)) m.put(a, 0);
+        for (String a : Sincro.lista(datos, "nube_nuevos")) if (!m.containsKey(a)) m.put(a, 0);
+    }
+
+    private void pintaAlbumes(final boolean primera, final Map<String, Integer> m, List<String> nuevos, final int alto) {
+        nueva("albumes", "Álbumes", primera ? "Marca los álbumes del móvil que quieres tener iguales en OneDrive."
+                : "Los que se sincronizan quedan iguales en el móvil y en OneDrive.");
+        if (m.isEmpty()) nota("No hay ningún álbum con fotos.");
+        List<String> si = new ArrayList<>(), no = new ArrayList<>();
+        for (String a : m.keySet()) if (!nuevos.contains(a) && !datos.oculto(a)) (datos.elegido(a) ? si : no).add(a);
+        Comparator<String> porFotos = new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return m.get(b) - m.get(a);
+            }
+        };
+        Collections.sort(si, porFotos);
+        Collections.sort(no, porFotos);
+        if (!nuevos.isEmpty()) {
+            apartado("Nuevos, por decidir");
+            for (String a : nuevos) nuevo(a, m.containsKey(a) ? m.get(a) : 0);
+        }
+        final List<Switch> todos = new ArrayList<>();
+        if (!si.isEmpty()) apartado("Se sincronizan");
+        for (String a : si) album(a, m.get(a));
+        if (!no.isEmpty() && !primera) apartado("No se sincronizan");
+        for (String a : no) todos.add(album(a, m.get(a)));
+        if (primera && !no.isEmpty()) paso("Marcar todos", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                for (Switch s : todos) s.setChecked(true);
+            }
+        }, false);
+        paso("Listo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (datos.aMano().isEmpty()) {
+                    di("Marca al menos un álbum");
+                    return;
+                }
+                // Lo que se ha visto y no se ha marcado es que no; los que salgan después, se preguntan.
+                if (primera) for (String a : m.keySet()) if (!datos.elegido(a)) datos.elige(a, false);
+                Sincro.programa(MainActivity.this, false);
+                Sincro.pronto(MainActivity.this);
+                inicio();
+            }
+        }, true);
+        final ScrollView s = rollo;
+        if (alto > 0) s.post(new Runnable() {
+            @Override
+            public void run() {
+                s.scrollTo(0, alto);
+            }
+        });
+    }
+
+    private ScrollView rollo;
+
+    private int alto() {
+        return rollo == null ? 0 : rollo.getScrollY();
+    }
+
+    // --- Álbumes ocultos ---
+
+    private void ocultar(LinearLayout c, final String a) {
+        TextView v = Pinta.texto(this, "Ocultar", 14, Pinta.ACENTO, true);
+        v.setPadding(0, Pinta.dp(this, 10), Pinta.dp(this, 24), Pinta.dp(this, 6));
+        v.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View x) {
+                datos.oculta(a, true);
+                di("Oculto. Está en Ajustes > Álbumes ocultos");
+                albumes();
+            }
+        });
+        c.addView(v, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void ocultos() {
+        nueva("ocultos", "Álbumes ocultos", "No salen en Álbumes, en el visor ni en las búsquedas. Si se sincronizaban, se siguen sincronizando.");
+        List<String> l = new ArrayList<>(datos.ocultos());
+        Collections.sort(l, String.CASE_INSENSITIVE_ORDER);
+        if (l.isEmpty()) nota("No hay ninguno. Para ocultar uno, pulsa «Ocultar» en la pestaña Álbumes.");
+        for (final String a : l) {
+            LinearLayout c = tarjeta();
+            c.addView(Pinta.texto(this, a.substring(a.lastIndexOf('/') + 1), 17, Pinta.TEXTO, true));
+            c.addView(Pinta.texto(this, a, 14, Pinta.SUAVE, false));
+            LinearLayout f = new LinearLayout(this);
+            f.addView(Pinta.boton(this, "Ver fotos", false, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (visor == null) visor = new Visor(MainActivity.this, datos);
+                    visor.abreAlbum(a);
+                }
+            }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            p.leftMargin = Pinta.dp(this, 10);
+            f.addView(Pinta.boton(this, "Mostrar", true, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    datos.oculta(a, false);
+                    ocultos();
+                }
+            }), p);
+            c.addView(f, Pinta.ancho(this, 12));
+        }
+        paso("Volver a Ajustes", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ajustes();
+            }
+        }, false);
     }
 
     void apartado(String t) {
@@ -716,12 +799,14 @@ public final class MainActivity extends Activity {
     }
 
     private Switch album(final String a, int n) {
-        return interruptor(a.substring(a.lastIndexOf('/') + 1), detalle(a, n), datos.elegido(a), new CompoundButton.OnCheckedChangeListener() {
+        Switch s = interruptor(a.substring(a.lastIndexOf('/') + 1), detalle(a, n), datos.elegido(a), new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton b, boolean v) {
                 datos.elige(a, v);
             }
         });
+        ocultar((LinearLayout) ((LinearLayout) s.getParent()).getChildAt(0), a);
+        return s;
     }
 
     private void nuevo(final String a, int n) {
@@ -742,6 +827,7 @@ public final class MainActivity extends Activity {
             }), p);
         }
         c.addView(f, Pinta.ancho(this, 12));
+        ocultar(c, a);
     }
 
     // --- Inicio ---
@@ -771,7 +857,7 @@ public final class MainActivity extends Activity {
         final boolean ninos = datos.opcion("ninos");
         if (!marcha && !ninos) frenos();
         if (!ninos) {
-            int nuevos = Sincro.lista(datos, "nuevos").size();
+            int nuevos = Sincro.pendientes(datos).size();
             if (nuevos > 0) fila(nuevos == 1 ? "Hay 1 álbum nuevo" : "Hay " + nuevos + " álbumes nuevos", "Toca para decidir si se sincronizan.", new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -841,6 +927,10 @@ public final class MainActivity extends Activity {
     }
 
     private void sincroniza() {
+        if (datos.itinerando()) {
+            di(Datos.ITINERANCIA);
+            return;
+        }
         if (!Sincro.redVale(this, datos.red())) {
             pregunta("Ahora no hay " + nombreRed(datos.red()), "¿Sincronizar esta vez con la conexión que haya?", "Sincronizar", new Runnable() {
                 @Override
@@ -1033,6 +1123,19 @@ public final class MainActivity extends Activity {
                 f.addView(b, p);
             }
             caja.addView(f, Pinta.ancho(this, 12));
+        }
+        opcion("sinItinerancia", "Bloquear datos en itinerancia", "Con la red de otro país, la app no usa datos móviles para nada. El wifi sigue funcionando.", prog);
+        if (!ver) {
+            if (!datos.opcion("ninos")) {
+                int k = datos.ocultos().size();
+                apartado("Álbumes");
+                paso(k == 0 ? "Álbumes ocultos" : "Álbumes ocultos (" + k + ")", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        ocultos();
+                    }
+                }, false);
+            }
             apartado("Sincronización");
         }
         if (!ver) {
@@ -1176,7 +1279,7 @@ public final class MainActivity extends Activity {
             @Override
             public void listo(Void v) {
                 visor = null;
-                Visor.olvida();
+                Visor.olvida(MainActivity.this);
                 Sincro.programa(MainActivity.this, false);
                 cuenta(null);
             }
@@ -1430,7 +1533,7 @@ public final class MainActivity extends Activity {
                 padres = false;
                 gente = null;
                 visor = null;
-                Visor.olvida();
+                Visor.olvida(MainActivity.this);
                 protege(getWindow());
                 Sincro.programa(MainActivity.this, false);
                 di("Configuración aplicada");
@@ -1464,7 +1567,7 @@ public final class MainActivity extends Activity {
         LinearLayout todo = Pinta.columna(this), c = Pinta.columna(this);
         todo.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         boolean ver = datos.opcion("soloVer") && datos.conSesion();
-        if ((Sincro.listo(datos) || ver) && "inicio albumes fotos papelera ajustes personas persona quien creador".contains(cual)) {
+        if ((Sincro.listo(datos) || ver) && "inicio albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
             LinearLayout b = new LinearLayout(this);
             b.setBackgroundColor(Pinta.TARJETA);
             if (!ver) pestana(b, "Inicio", cual.equals("inicio"), new Runnable() {
@@ -1491,7 +1594,7 @@ public final class MainActivity extends Activity {
                     personas();
                 }
             });
-            pestana(b, "Ajustes", cual.equals("ajustes") || cual.equals("papelera"), new Runnable() {
+            pestana(b, "Ajustes", cual.equals("ajustes") || cual.equals("papelera") || cual.equals("ocultos"), new Runnable() {
                 @Override
                 public void run() {
                     ajustes();
@@ -1519,7 +1622,7 @@ public final class MainActivity extends Activity {
 
     void nueva(String cual, String titulo, String texto) {
         LinearLayout c = libre(cual);
-        ScrollView s = new ScrollView(this);
+        ScrollView s = rollo = new ScrollView(this);
         s.setFillViewport(true);
         caja = Pinta.columna(this);
         int m = Pinta.dp(this, 20);

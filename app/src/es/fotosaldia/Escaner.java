@@ -64,9 +64,9 @@ final class Escaner {
                 @Override
                 public synchronized boolean seguir() {
                     long t = System.currentTimeMillis();
-                    if (!cualquierRed && t - mirado > 3000) {
+                    if (t - mirado > 3000) {
                         mirado = t;
-                        vale = Sincro.redVale(c, red);
+                        vale = cualquierRed ? !d.itinerando() : Sincro.redVale(c, red);
                     }
                     return vale && !parar;
                 }

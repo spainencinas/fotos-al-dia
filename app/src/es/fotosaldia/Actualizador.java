@@ -53,6 +53,10 @@ final class Actualizador {
     /** aMano: lo ha pedido el usuario, así que también se le dice si no hay nada nuevo o si ha fallado. */
     static void buscar(final Activity a, final boolean aMano) {
         if (enCurso) return;
+        if (new Datos(a).itinerando()) {
+            if (aMano) decir(a, Datos.ITINERANCIA);
+            return;
+        }
         enCurso = true;
         new Thread(new Runnable() {
             @Override
@@ -84,6 +88,7 @@ final class Actualizador {
     /** Sin la app abierta: la instala sola si Android deja; si no, avisa. */
     static void enFondo(Context c) {
         if (MainActivity.alaVista || Sincro.enMarcha() || Escaner.enMarcha()) return; // No se corta nada: ya tocará.
+        if (new Datos(c).itinerando()) return;
         try {
             long v = Long.parseLong(new String(bajar(SITIO + "version.txt", 100), "UTF-8").trim());
             Datos d = new Datos(c);
