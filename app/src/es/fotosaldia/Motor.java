@@ -73,6 +73,8 @@ final class Motor {
         final AtomicInteger subidas = new AtomicInteger(), bajadas = new AtomicInteger();
         int borradasNube, borradasMovil;
         final List<String> problemas = Collections.synchronizedList(new ArrayList<String>());
+        /** Qué fotos ha quitado y por qué, para poder enseñarlo. */
+        final List<String> cambios = new ArrayList<>();
         final List<Freno> frenos = new ArrayList<>();
         /** Álbumes con fotos que están en OneDrive y por los que aún no se ha preguntado. */
         final List<String> nuevos = new ArrayList<>();
@@ -143,6 +145,10 @@ final class Motor {
 
     static String clave(String s) {
         return Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+    }
+
+    private void cambio(String s) {
+        if (res.cambios.size() < 300) res.cambios.add(s);
     }
 
     private void apunta(String s) {
@@ -363,6 +369,8 @@ final class Motor {
                         void haz() throws IOException {
                             if (f.length() != x.tam || f.lastModified() != x.fecha) return;
                             Graph.Item otra = papelera == null ? null : nube.ficha(x.id);
+                            // La lista de OneDrive puede ir con retraso: si la foto sigue en su carpeta, no falta.
+                            if (otra != null && padre != null && padre.equals(otra.padre)) return;
                             if (papelera != null && (otra == null || cambiaNube(otra, x))) {
                                 papelera.guarda(f, enNube); // Ya no está en OneDrive: se guarda la del móvil un año.
                                 if (f.length() != x.tam || f.lastModified() != x.fecha) return;
@@ -373,6 +381,7 @@ final class Motor {
                             }
                             estado.quita(ak, k);
                             res.borradasMovil++;
+                            cambio(que + ": quitada del móvil, porque en OneDrive " + (otra == null ? "se ha borrado" : "se ha cambiado de carpeta"));
                         }
                     });
                 }
@@ -393,6 +402,7 @@ final class Motor {
                             else papelera.aparta(i, enNube);
                             estado.quita(ak, k);
                             res.borradasNube++;
+                            cambio(que + ": pasada a la papelera de OneDrive, porque ya no estaba en el móvil");
                         }
                     });
                 }

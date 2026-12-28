@@ -857,6 +857,14 @@ public final class MainActivity extends Activity {
 
         final boolean ninos = datos.opcion("ninos");
         if (!marcha && !ninos) frenos();
+        final List<String> cambios = Sincro.lista(datos, "cambios");
+        if (!marcha && !ninos && !cambios.isEmpty()) paso("Ver qué se ha quitado y por qué", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                nueva("cambios", "Lo que se ha quitado", "En la última sincronización. Todas están guardadas en la papelera: Ajustes > Papelera.");
+                for (String x : cambios) nota("• " + x);
+            }
+        }, false);
         if (!ninos) {
             int nuevos = Sincro.pendientes(datos).size();
             if (nuevos > 0) fila(nuevos == 1 ? "Hay 1 álbum nuevo" : "Hay " + nuevos + " álbumes nuevos", "Toca para decidir si se sincronizan.", new View.OnClickListener() {
@@ -1568,7 +1576,7 @@ public final class MainActivity extends Activity {
         LinearLayout todo = Pinta.columna(this), c = Pinta.columna(this);
         todo.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         boolean ver = datos.opcion("soloVer") && datos.conSesion();
-        if ((Sincro.listo(datos) || ver) && "inicio albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
+        if ((Sincro.listo(datos) || ver) && "inicio cambios albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
             LinearLayout b = new LinearLayout(this);
             b.setBackgroundColor(Pinta.TARJETA);
             if (!ver) pestana(b, "Inicio", cual.equals("inicio"), new Runnable() {

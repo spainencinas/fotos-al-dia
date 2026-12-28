@@ -137,8 +137,10 @@ class Movil {
         }
         d = new File(d, album);
         d.mkdirs();
-        mueve(f, new File(d, f.getName()));
+        File g = new File(d, f.getName());
+        mueve(f, g);
         avisa(f);
+        avisa(g); // Si no, alguna galería la sigue enseñando desde la papelera.
     }
 
     List<Tirada> papelera() {

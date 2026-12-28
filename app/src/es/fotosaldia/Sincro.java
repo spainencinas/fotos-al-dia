@@ -57,6 +57,12 @@ final class Sincro {
         return new Movil(Environment.getExternalStorageDirectory()) {
             @Override
             void avisa(File f) {
+                if (!f.exists()) try { // Que la galería la olvide ya, sin esperar a que se dé cuenta.
+                    a.getContentResolver().delete(MediaStore.Files.getContentUri("external"),
+                            MediaStore.Files.FileColumns.DATA + "=?", new String[]{f.getPath()});
+                } catch (RuntimeException e) {
+                    // Queda el aviso de abajo.
+                }
                 MediaScannerConnection.scanFile(a, new String[]{f.getPath()}, null, null);
             }
         };
@@ -129,6 +135,7 @@ final class Sincro {
                 r = new Motor.Resultado();
                 r.parada = parada;
             } else try {
+                sigue(d, g, mem);
                 Papelera p = new Papelera(g, mem, mem, d.papelera());
                 Motor m = new Motor(g, movil, mem, v);
                 m.papelera = p;
@@ -142,6 +149,11 @@ final class Sincro {
                     d.guardaNombres();
                 }
                 if (r.parada == null) {
+                    try {
+                        g.creaRuta(d.papelera()); // Siempre está, aunque no tenga nada.
+                    } catch (IOException e) {
+                        // Se crea en la próxima, o al borrar la primera foto.
+                    }
                     nuevos(c, r.nuevos, true);
                     long hoy = System.currentTimeMillis();
                     if (!m.protegida && hoy - d.e.getLong("caducada", 0) > 24L * 3600 * 1000) {
@@ -167,6 +179,18 @@ final class Sincro {
         } finally {
             OCUPADO.set(false);
         }
+    }
+
+    /** Si han cambiado el nombre de la carpeta en OneDrive, la app usa el nuevo, sin volver a subir nada. */
+    private static void sigue(Datos d, Graph g, Memoria mem) throws IOException {
+        if (mem.albumes().isEmpty() || g.carpeta(d.carpeta()) != null) return;
+        String r = Rastro.busca(g, mem, d.nombres());
+        if (r == null) return;
+        String base = r.substring(0, r.lastIndexOf('/')), movil = r.substring(r.lastIndexOf('/') + 1), antes = d.papelera();
+        if (!Datos.baseBuena(base) || !Datos.nombreBueno(movil)) return;
+        d.p.edit().putString("base", base).putString("movil", movil).commit();
+        d.e.edit().putString("puesta", r).commit();
+        Rastro.papelera(g, antes, d.papelera());
     }
 
     /** Una vez por carpeta: pasa lo que subieron las versiones 1 a 5 a una carpeta por álbum. */
@@ -270,11 +294,12 @@ final class Sincro {
             JSONArray f = new JSONArray();
             for (Motor.Freno x : r.frenos)
                 f.put(new JSONObject().put("album", x.album).put("movil", x.faltanMovil).put("nube", x.faltanNube));
+            if (r.parada == null || !r.cambios.isEmpty()) d.e.edit().putString("cambios", new JSONArray(r.cambios).toString()).apply();
             StringBuilder s = new StringBuilder();
             suma(s, r.subidas.get(), "subida", "subidas");
             suma(s, r.bajadas.get(), "bajada", "bajadas");
-            suma(s, r.borradasNube, "borrada en OneDrive", "borradas en OneDrive");
-            suma(s, r.borradasMovil, "borrada en el móvil", "borradas en el móvil");
+            suma(s, r.borradasNube, "a la papelera de OneDrive", "a la papelera de OneDrive");
+            suma(s, r.borradasMovil, "quitada del móvil", "quitadas del móvil");
             android.content.SharedPreferences.Editor e = d.e.edit().putLong("ultima", System.currentTimeMillis())
                     .putString("resumen", s.length() == 0 ? "Sin cambios" : s.toString())
                     .putString("parada", r.parada).putString("problemas", new JSONArray(r.problemas).toString());
