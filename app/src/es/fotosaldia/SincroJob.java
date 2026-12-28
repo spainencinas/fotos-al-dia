@@ -43,6 +43,7 @@ public final class SincroJob extends JobService {
                 }
                 // El aviso de fotos nuevas se pierde al reiniciar el móvil: se vuelve a poner aquí.
                 if (id == Sincro.CADA_HORA) Sincro.programa(SincroJob.this, false);
+                if (id != Sincro.VERSION && id != Sincro.HAY_FOTOS) Actualizador.trasTrabajo(SincroJob.this);
                 if (!VIVOS.remove(id)) return; // Android ya lo ha dado por terminado.
                 jobFinished(p, !bien && id != Sincro.HAY_FOTOS && id != Sincro.CADA_HORA && id != Sincro.VERSION && new Datos(SincroJob.this).conSesion());
                 if (id == Sincro.HAY_FOTOS) Sincro.vigila(SincroJob.this);

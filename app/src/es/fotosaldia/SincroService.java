@@ -57,6 +57,7 @@ public final class SincroService extends Service {
                     if (caras) Escaner.haz(SincroService.this, datos);
                     else Sincro.haz(SincroService.this, datos, false);
                 } finally {
+                    Actualizador.trasTrabajo(SincroService.this);
                     if (w.isHeld()) w.release();
                     h.post(new Runnable() {
                         @Override

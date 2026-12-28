@@ -93,6 +93,10 @@ final class Sincro {
         final Datos d = new Datos(c);
         if (!permiso() || d.opcion("soloVer") || !d.conSesion() || d.carpeta().isEmpty() || !soloCola && !listo(d) && !porSoltar(c, d)) return true;
         if (!OCUPADO.compareAndSet(false, true)) return false;
+        if (!Turno.entra(android.os.SystemClock.elapsedRealtime())) { // Se está actualizando la app.
+            OCUPADO.set(false);
+            return false;
+        }
         try {
             parar = false;
             album = "";
@@ -177,6 +181,7 @@ final class Sincro {
             guarda(d, r);
             return r.parada == null;
         } finally {
+            Turno.sale();
             OCUPADO.set(false);
         }
     }

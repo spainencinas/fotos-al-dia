@@ -21,6 +21,7 @@ public final class ActualizaReceiver extends BroadcastReceiver {
         if (e == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             if (!MainActivity.alaVista) { // Android no deja abrir la pregunta desde el fondo.
                 Actualizador.avisar(c, "Hay una versión nueva", "Toca para abrir Fotos al día e instalarla.");
+                Turno.libera();
                 new Datos(c).actualizando(0); // Para que al abrirla lo intente en el momento.
                 return;
             }

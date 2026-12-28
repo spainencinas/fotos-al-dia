@@ -32,7 +32,7 @@ public final class Pruebas {
             return o;
         }
         public void handle(HttpExchange e) throws IOException {
-            try { va(e); } catch (Exception x) { x.printStackTrace(); r(e, 500, new JSONObject()); } finally { e.close(); }
+            try { va(e); } catch (IOException x) { } catch (Exception x) { x.printStackTrace(); r(e, 500, new JSONObject()); } finally { e.close(); }
         }
         void r(HttpExchange e, int c, JSONObject o) throws IOException { byte[] b = o.toString().getBytes("UTF-8"); if (c == 204) { e.sendResponseHeaders(c, -1); return; } e.sendResponseHeaders(c, b.length); e.getResponseBody().write(b); }
         void va(HttpExchange e) throws Exception {
@@ -127,13 +127,16 @@ public final class Pruebas {
         boolean[] caducado = {true};
         Graph g = g();
         Motor m = new Motor(g, new Movil(t.toFile()), st, (a, h, n) -> {}); m.borrados = borrados; m.respuestas = resp; m.reciente = reciente; m.protegida = prot; if (pap) m.papelera = pap(g);
-        return m.sincroniza(R, new Motor.Eleccion() {
+        return m.sincroniza(R, eleccion());
+    }
+    static Motor.Eleccion eleccion() {
+        return new Motor.Eleccion() {
             public boolean elegido(String a) { return mano.contains(a) || nuevos && !no.contains(a); }
             public boolean borra(String a) { return !guarda.contains(a); }
             public String carpeta(String a) { return plano ? nom.carpeta(a) : a; }
             public String album(String c) { return plano ? nom.album(c) : c; }
             public boolean decidido(String a) { return elegido(a) || no.contains(a); }
-            public Set<String> aMano() { return mano; } });
+            public Set<String> aMano() { return mano; } };
     }
     static boolean pap, prot, plano; static Nombres nom = new Nombres(); static Set<String> guarda = new HashSet<>(); static final String P = "Imágenes/Papelera/Mis álbumes"; static Papelera pap(Graph g) { return new Papelera(g, st, st, P); }
     static void papelera() throws Exception {
@@ -236,7 +239,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -284,6 +287,19 @@ public final class Pruebas {
         nuevo(); Movil m = m(t); pon("DCIM/Camera/a.jpg", 1, 50); m.tira(t.resolve("DCIM/Camera/a.jpg").toFile(), "DCIM/Camera"); es(m.papelera().size(), 1, "una"); es(m.papelera().get(0).ruta, "DCIM/Camera/a.jpg", "con su nombre"); ok(!Movil.esFoto(m.papelera().get(0).archivo.getName()), "no parece una foto");
         pon(".FotosAlDia/papelera/1700000000000/DCIM/Camera/vieja.jpg", 2, 60); m.escondeBorradas(); es(m.papelera().size(), 2, "dos"); for (Movil.Tirada x : m.papelera()) ok(x.archivo.getName().endsWith(".jpg.borrada") && x.ruta.endsWith(".jpg"), "escondida"); m.escondeBorradas(); es(m.papelera().size(), 2, "otra vez, igual");
         for (Movil.Tirada x : m.papelera()) m.recupera(x); ok(Arrays.equals(Files.readAllBytes(t.resolve("DCIM/Camera/a.jpg")), by(1, 50)) && Arrays.equals(Files.readAllBytes(t.resolve("DCIM/Camera/vieja.jpg")), by(2, 60)) && m.papelera().isEmpty(), "vuelven con su nombre");
+    }
+    static void cortes() throws Exception { // Cerrar la app de golpe (por ejemplo, al actualizarse) en cualquier momento.
+        ok(Turno.entra(1000) && !Turno.reserva(1000), "sincronizando no se actualiza"); Turno.sale(); ok(Turno.reserva(1000) && !Turno.entra(2000), "actualizando no se sincroniza"); ok(Turno.entra(1000 + 11 * 60000), "la reserva caduca"); Turno.sale(); Turno.reserva(5000000); Turno.libera(); ok(Turno.entra(5000001), "liberado"); Turno.sale();
+        int G = Graph.TROZO * 2 + 777;
+        for (int corte = 1; corte < 600; corte += corte < 40 ? 1 : 13) {
+            nuevo(); pon("DCIM/Camera/v.mp4", 1, G); pon("DCIM/Camera/a.jpg", 2, 5000); N c = o.crea(o.crea(o.crea(o.crea("root", "Imágenes", null).id, "Mis álbumes", null).id, "DCIM", null).id, "Camera", null); o.crea(c.id, "n.mp4", by(3, 400000)); o.crea(c.id, "m.jpg", by(4, 6000));
+            final int[] q = {corte}; Graph.Control k = () -> { synchronized (q) { return q[0]-- > 0; } }; // Se corta tras tantos pasos, sin avisar a nadie.
+            Graph g = new Graph(o.url, z -> "bueno", k); g.espera = 5; Motor mo = new Motor(g, m(t), st, (a, h, n) -> {}); mo.reciente = 0; mo.sincroniza(R, eleccion());
+            for (Map.Entry<String, Motor.Fila> e : st.filas("dcim/camera").entrySet()) { File f = t.resolve("DCIM/Camera/" + e.getValue().nombre).toFile(); N x = nube("DCIM/Camera/" + e.getValue().nombre); ok(f.exists() && x != null && Arrays.equals(Files.readAllBytes(f.toPath()), x.b), "solo consta lo que está entero en los dos lados"); }
+            for (String n : new String[]{"n.mp4", "m.jpg"}) { File f = t.resolve("DCIM/Camera/" + n).toFile(); ok(!f.exists() || f.length() == nube("DCIM/Camera/" + n).b.length, "nada a medias en la galería"); }
+            if (corte % 3 == 0) st.m.clear(); // Peor aún: se corta justo antes de apuntarlo.
+            Motor.Resultado r = va(); es(r.parada, null, "sigue " + corte); ok(Arrays.equals(nube("DCIM/Camera/v.mp4").b, by(1, G)) && Arrays.equals(nube("DCIM/Camera/a.jpg").b, by(2, 5000)) && Arrays.equals(Files.readAllBytes(t.resolve("DCIM/Camera/n.mp4")), by(3, 400000)), "acaba bien"); es(m(t).fotos("DCIM/Camera").size(), 4, "sin repetidas"); quieto("corte " + corte);
+        }
     }
     static void sueltos() throws Exception {
         String L = " (no sincronizado)"; nuevo(); plano = true; nom = new Nombres(); guarda.clear(); nuevos = false; mano.add("DCIM/Viaje"); mano.add("DCIM/Camera");

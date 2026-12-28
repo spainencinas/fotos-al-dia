@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 J=/usr/share/java/com.android.json.jar
 S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT
 mkdir "$S/p" "$S/clases"
-javac -nowarn -encoding UTF-8 -cp $J -d "$S/p" src/es/fotosaldia/{Fallo,Hash,Graph,Movil,Motor,Nombres,Mudanza,Rastro,Cola,Papelera,Copia,Reconocedor,Buscador,Mejores}.java ../pruebas/Pruebas.java
+javac -nowarn -encoding UTF-8 -cp $J -d "$S/p" src/es/fotosaldia/{Fallo,Turno,Hash,Graph,Movil,Motor,Nombres,Mudanza,Rastro,Cola,Papelera,Copia,Reconocedor,Buscador,Mejores}.java ../pruebas/Pruebas.java
 java -Dsun.net.httpserver.nodelay=true -cp "$S/p:$J" es.fotosaldia.Pruebas | grep BIEN
 VERSION="${VERSION:?Falta VERSION, por ejemplo VERSION=2}"
 SALIDA=../fotos-al-dia.apk

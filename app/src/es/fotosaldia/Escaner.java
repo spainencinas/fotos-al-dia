@@ -51,6 +51,10 @@ final class Escaner {
         final Datos d = new Datos(c);
         if (!d.opcion("caras") || d.opcion("ninos") || !d.conSesion()) return true;
         if (!OCUPADO.compareAndSet(false, true)) return false;
+        if (!Turno.entra(android.os.SystemClock.elapsedRealtime())) { // Se está actualizando la app.
+            OCUPADO.set(false);
+            return false;
+        }
         String error = null;
         try {
             parar = false;
@@ -79,6 +83,7 @@ final class Escaner {
             error = "Error inesperado: " + e;
         } finally {
             d.e.edit().putString("caras_error", error).putLong("caras_ultima", System.currentTimeMillis()).apply();
+            Turno.sale();
             OCUPADO.set(false);
         }
         return error == null;

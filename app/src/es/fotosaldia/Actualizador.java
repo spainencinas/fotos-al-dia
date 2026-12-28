@@ -74,7 +74,9 @@ final class Actualizador {
                         enCurso = false;
                         if (a.isFinishing() || a.isDestroyed()) return;
                         if (nueva > instalada(a)) {
-                            if (aMano || new Datos(a).tocaActualizar(nueva)) ofrecer(a, nueva);
+                            if (aMano && (Sincro.enMarcha() || Escaner.enMarcha()))
+                                decir(a, "Hay una versión nueva. Se instalará cuando termine lo que está haciendo.");
+                            if (aMano || esperando(a) || new Datos(a).tocaActualizar(nueva)) ofrecer(a, nueva);
                         } else if (aMano) {
                             decir(a, nueva < 0 ? "No se ha podido mirar. Comprueba la conexión a internet."
                                     : "Ya tienes la última versión.");
@@ -87,19 +89,20 @@ final class Actualizador {
 
     /** Sin la app abierta: la instala sola si Android deja; si no, avisa. */
     static void enFondo(Context c) {
-        if (MainActivity.alaVista || Sincro.enMarcha() || Escaner.enMarcha()) return; // No se corta nada: ya tocará.
         if (new Datos(c).itinerando()) return;
         try {
             long v = Long.parseLong(new String(bajar(SITIO + "version.txt", 100), "UTF-8").trim());
             Datos d = new Datos(c);
-            if (v <= instalada(c) || !d.tocaActualizar(v)) return;
+            if (v <= instalada(c) || !esperando(c) && !d.tocaActualizar(v)) return;
+            espera(c, v);
+            if (MainActivity.alaVista || Sincro.enMarcha() || Escaner.enMarcha()) return; // No se corta nada: se pone al terminar.
             if (Build.VERSION.SDK_INT < 31 || !c.getPackageManager().canRequestPackageInstalls()) {
                 avisar(c, "Hay una versión nueva", "Toca para abrir Fotos al día e instalarla.");
                 return;
             }
             byte[] apk = bajar(SITIO + "fotos-al-dia.apk", MAXIMO);
             comprobar(c, apk);
-            if (MainActivity.alaVista || Sincro.enMarcha() || Escaner.enMarcha()) return;
+            if (MainActivity.alaVista) return;
             d.actualizando(v);
             entregar(c, apk);
         } catch (Exception e) {
@@ -115,7 +118,25 @@ final class Actualizador {
                         new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
     }
 
+    /** Hay versión nueva, pero se está sincronizando: se apunta y se pone al terminar. */
+    private static void espera(Context c, long nueva) {
+        new Datos(c).e.edit().putLong("version_espera", nueva).apply();
+    }
+
+    static boolean esperando(Context c) {
+        return new Datos(c).e.getLong("version_espera", 0) > instalada(c);
+    }
+
+    /** Al terminar un trabajo en segundo plano: si había una versión esperando, este es el momento. */
+    static void trasTrabajo(Context c) {
+        if (esperando(c)) enFondo(c);
+    }
+
     private static void ofrecer(final Activity a, final long nueva) {
+        if (Sincro.enMarcha() || Escaner.enMarcha()) {
+            espera(a, nueva);
+            return;
+        }
         if (a.getPackageManager().canRequestPackageInstalls()) {
             instalar(a, nueva);
             return;
@@ -149,6 +170,9 @@ final class Actualizador {
                     comprobar(c, apk);
                     new Datos(c).actualizando(nueva);
                     entregar(c, apk);
+                } catch (Ocupada e) {
+                    espera(c, nueva);
+                    terminar(c, null);
                 } catch (Exception e) {
                     fallo = e.getMessage() == null ? e.toString() : e.getMessage();
                 }
@@ -174,7 +198,25 @@ final class Actualizador {
         }
     }
 
+    private static final class Ocupada extends IOException {
+        Ocupada() {
+            super("hay una sincronización en marcha. Se instalará cuando termine");
+        }
+    }
+
     private static void entregar(Context c, byte[] apk) throws IOException {
+        // Desde aquí no puede empezar otra sincronización, y si ya hay una no se instala.
+        if (!Turno.reserva(android.os.SystemClock.elapsedRealtime())) throw new Ocupada();
+        boolean bien = false;
+        try {
+            instala(c, apk);
+            bien = true;
+        } finally {
+            if (!bien) Turno.libera();
+        }
+    }
+
+    private static void instala(Context c, byte[] apk) throws IOException {
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams p =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -201,6 +243,7 @@ final class Actualizador {
             @Override
             public void run() {
                 enCurso = false;
+                if (texto != null) Turno.libera();
                 cerrarAviso();
                 if (texto != null) decir(c, texto);
             }

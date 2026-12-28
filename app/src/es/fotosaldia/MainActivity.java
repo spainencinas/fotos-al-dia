@@ -904,6 +904,7 @@ public final class MainActivity extends Activity {
                 if (mia != vez || !vista) return;
                 if (Sincro.enMarcha() != marcha) {
                     inicio();
+                    if (marcha && Actualizador.esperando(MainActivity.this)) Actualizador.buscar(MainActivity.this, false);
                     return;
                 }
                 if (marcha) t.setText(progreso());
