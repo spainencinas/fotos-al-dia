@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Set;
 
 import javax.crypto.Cipher;
@@ -115,6 +116,41 @@ final class Datos implements Motor.Eleccion {
         return Movil.camaraOWhatsApp(album);
     }
 
+    // --- Nombre de cada álbum en OneDrive ---
+
+    private Nombres nombres;
+
+    synchronized Nombres nombres() {
+        if (nombres != null) return nombres;
+        nombres = new Nombres();
+        try {
+            JSONObject j = new JSONObject(p.getString("nombres", "{}"));
+            for (Iterator<String> i = j.keys(); i.hasNext(); ) {
+                String k = i.next();
+                nombres.todos.put(k, j.getString(k));
+            }
+        } catch (JSONException x) {
+            nombres.todos.clear();
+        }
+        return nombres;
+    }
+
+    synchronized void guardaNombres() {
+        if (nombres == null || !nombres.cambiado) return;
+        p.edit().putString("nombres", new JSONObject(nombres.todos).toString()).commit();
+        nombres.cambiado = false;
+    }
+
+    @Override
+    public String carpeta(String album) {
+        return nombres().carpeta(album);
+    }
+
+    @Override
+    public String album(String carpeta) {
+        return nombres().album(carpeta);
+    }
+
     @Override
     public Set<String> aMano() {
         return lista("si");
@@ -141,6 +177,7 @@ final class Datos implements Motor.Eleccion {
                     .put("movil", movil()).put("red", red()).put("archivo", archivo()).put("codigo", p.getString("codigo", ""))
                     .put("si", new JSONArray(lista("si"))).put("no", new JSONArray(lista("no")));
             for (String o : OPCIONES) j.put(o, opcion(o));
+            j.put("nombres", new JSONObject(p.getString("nombres", "{}")));
             return j.toString();
         } catch (JSONException x) {
             throw new IOException(x);
@@ -177,6 +214,13 @@ final class Datos implements Motor.Eleccion {
                 x.putStringSet(l, s);
             }
             for (String o : OPCIONES) x.putBoolean(o, j.optBoolean(o, DE_SERIE.contains(o)));
+            JSONObject n = j.optJSONObject("nombres"), bien = new JSONObject();
+            if (n != null) for (Iterator<String> i = n.keys(); i.hasNext(); ) {
+                String k = i.next();
+                if (Movil.rutaBuena(k) && Movil.rutaBuena(n.getString(k))) bien.put(k, n.getString(k));
+            }
+            x.putString("nombres", bien.toString());
+            nombres = null;
             x.apply();
         } catch (JSONException y) {
             throw new IOException("La copia no es válida.");

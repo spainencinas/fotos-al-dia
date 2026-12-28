@@ -52,6 +52,8 @@ public final class MainActivity extends Activity {
     private static final int GUARDAR = 1, ABRIR = 2, FAMILIA = 3;
     private static final int BIO = BiometricManager.Authenticators.BIOMETRIC_STRONG
             | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+    /** Si se está viendo la app en este momento. */
+    static volatile boolean alaVista;
     private static boolean abierta;
     private static long salida;
 
@@ -101,7 +103,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        vista = true;
+        vista = alaVista = true;
+        Sincro.versiones(this, false);
         if (abierta && SystemClock.elapsedRealtime() - salida > 60000) abierta = padres = false;
         if (entra()) abre();
         else pideHuella();
@@ -110,7 +113,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
-        vista = false;
+        vista = alaVista = false;
         salida = SystemClock.elapsedRealtime();
         h.removeCallbacksAndMessages(null);
     }
@@ -1153,7 +1156,7 @@ public final class MainActivity extends Activity {
                 });
             }
         }, false);
-        fila("Versión " + Actualizador.instalada(this), "Se actualiza sola al abrirla. Toca para buscar ahora.", new View.OnClickListener() {
+        fila("Versión " + Actualizador.instalada(this), "Se actualiza sola, aunque no la abras. Toca para buscar ahora.", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 Actualizador.buscar(MainActivity.this, true);

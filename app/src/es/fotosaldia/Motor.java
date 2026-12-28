@@ -54,6 +54,11 @@ final class Motor {
         /** Si lo que se borra en ese álbum del móvil pasa a la papelera de OneDrive. */
         boolean borra(String album);
 
+        /** Carpeta de OneDrive de un álbum del móvil, y al revés. */
+        String carpeta(String album);
+
+        String album(String carpeta);
+
         /** Los elegidos a mano, existan o no todavía. */
         Set<String> aMano();
     }
@@ -157,16 +162,30 @@ final class Motor {
             Map<String, Carpeta> arbol = new TreeMap<>();
             recorre(raiz, "", arbol, 0);
 
+            // Antes que nada, los nombres de los álbumes del móvil: así una carpeta de OneDrive que se llame igual es la suya.
+            Set<String> delMovil = movil.albumes().keySet();
+            for (Carpeta c : arbol.values()) if (c.ruta.indexOf('/') > 0) for (Graph.Item i : c.hijos)
+                if (!i.carpeta && Movil.esFoto(i.nombre)) {
+                    el.album(c.ruta); // Una carpeta dentro de otra, hecha por el usuario: conserva su sitio.
+                    break;
+                }
+            Set<String> orden = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            orden.addAll(el.aMano());
+            for (String a : orden) el.carpeta(a);
+            for (String a : delMovil) el.carpeta(a);
+
             Map<String, String> todos = new TreeMap<>();
             for (String a : estado.albumes()) todos.put(a, a);
             for (String a : el.aMano()) todos.put(clave(a), a);
             for (Carpeta c : arbol.values()) for (Graph.Item i : c.hijos)
                 if (!i.carpeta && Movil.esFoto(i.nombre)) {
-                    todos.put(clave(c.ruta), c.ruta);
-                    if (Movil.rutaBuena(c.ruta) && !el.decidido(c.ruta)) res.nuevos.add(c.ruta);
+                    if (c.ruta.isEmpty()) break;
+                    String a = el.album(c.ruta);
+                    todos.put(clave(a), a);
+                    if (Movil.rutaBuena(a) && !el.decidido(a)) res.nuevos.add(a);
                     break;
                 }
-            for (String a : movil.albumes().keySet()) todos.put(clave(a), a);
+            for (String a : delMovil) todos.put(clave(a), a);
 
             for (Map.Entry<String, String> e : todos.entrySet()) {
                 String album = e.getValue();
@@ -178,7 +197,7 @@ final class Motor {
                 if (!Movil.rutaBuena(album)) continue;
                 actual = album;
                 try {
-                    album(album, raiz, arbol, !protegida && el.borra(album));
+                    album(album, el.carpeta(album), raiz, arbol, !protegida && el.borra(album));
                 } catch (Fallo f) {
                     if (f.grave) throw f;
                     apunta(album + ": " + f.getMessage());
@@ -223,13 +242,13 @@ final class Motor {
         return i.id;
     }
 
-    private void album(final String album, Graph.Item raiz, Map<String, Carpeta> arbol, boolean aNube) throws IOException {
+    private void album(final String album, final String enNube, Graph.Item raiz, Map<String, Carpeta> arbol, boolean aNube) throws IOException {
         final String ak = clave(album);
         Map<String, File> l = new HashMap<>();
         Set<String> repetidas = new HashSet<>();
         for (File f : movil.fotos(album)) if (l.put(clave(f.getName()), f) != null) repetidas.add(clave(f.getName()));
         Map<String, Graph.Item> r = new HashMap<>();
-        Carpeta c = arbol.get(ak);
+        Carpeta c = arbol.get(clave(enNube));
         if (c != null) for (Graph.Item i : c.hijos) if (!i.carpeta && Movil.esFoto(i.nombre) && i.tam > 0) r.put(clave(i.nombre), i);
         Map<String, Fila> s = estado.filas(ak);
 
@@ -273,7 +292,7 @@ final class Motor {
             }
             if (f != null && Math.abs(ahora - f.lastModified()) < reciente && (x == null || x.fecha != f.lastModified()))
                 continue; // Puede que se esté grabando todavía.
-            if (f != null && i == null && idc == null) idc = idCarpeta(album, raiz, arbol);
+            if (f != null && i == null && idc == null) idc = idCarpeta(enNube, raiz, arbol);
             final String padre = idc;
             String que = album + "/" + (f != null ? f.getName() : i != null ? i.nombre : k);
 
@@ -302,7 +321,7 @@ final class Motor {
                             if (f.length() != x.tam || f.lastModified() != x.fecha) return;
                             Graph.Item otra = papelera == null ? null : nube.ficha(x.id);
                             if (papelera != null && (otra == null || cambiaNube(otra, x))) {
-                                papelera.guarda(f, album); // Ya no está en OneDrive: se guarda la del móvil un año.
+                                papelera.guarda(f, enNube); // Ya no está en OneDrive: se guarda la del móvil un año.
                                 if (f.length() != x.tam || f.lastModified() != x.fecha) return;
                                 if (!f.delete()) throw new Fallo(0, false, "no se ha podido quitar del móvil.");
                                 movil.avisa(f);
@@ -328,7 +347,7 @@ final class Motor {
                         void haz() throws IOException {
                             if (new File(new File(movil.raiz, album), x.nombre).exists()) return;
                             if (papelera == null) nube.borra(i);
-                            else papelera.aparta(i, album);
+                            else papelera.aparta(i, enNube);
                             estado.quita(ak, k);
                             res.borradasNube++;
                         }

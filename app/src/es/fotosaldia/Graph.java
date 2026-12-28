@@ -311,6 +311,13 @@ class Graph {
         return true;
     }
 
+    /** Quita una carpeta solo si no tiene nada dentro: lo vuelve a mirar justo antes. */
+    boolean quitaVacia(Item d) throws IOException {
+        if (!d.carpeta || d.unidad != null || !hijos(d.id).isEmpty()) return false;
+        pide("DELETE", "/me/drive/items/" + d.id, null, null);
+        return true;
+    }
+
     /** Lo manda a la papelera de reciclaje de OneDrive. */
     void borra(Item i) throws IOException {
         if (!puedeBorrar) throw new Fallo(0, false, "OneDrive está protegido: no se borra nada.");

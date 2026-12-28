@@ -2,6 +2,9 @@ package es.fotosaldia;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -76,6 +79,35 @@ final class Actualizador {
                 });
             }
         }).start();
+    }
+
+    /** Sin la app abierta: la instala sola si Android deja; si no, avisa. */
+    static void enFondo(Context c) {
+        if (MainActivity.alaVista || Sincro.enMarcha() || Escaner.enMarcha()) return; // No se corta nada: ya tocará.
+        try {
+            long v = Long.parseLong(new String(bajar(SITIO + "version.txt", 100), "UTF-8").trim());
+            Datos d = new Datos(c);
+            if (v <= instalada(c) || !d.tocaActualizar(v)) return;
+            if (Build.VERSION.SDK_INT < 31 || !c.getPackageManager().canRequestPackageInstalls()) {
+                avisar(c, "Hay una versión nueva", "Toca para abrir Fotos al día e instalarla.");
+                return;
+            }
+            byte[] apk = bajar(SITIO + "fotos-al-dia.apk", MAXIMO);
+            comprobar(c, apk);
+            if (MainActivity.alaVista || Sincro.enMarcha() || Escaner.enMarcha()) return;
+            d.actualizando(v);
+            entregar(c, apk);
+        } catch (Exception e) {
+            // Sin internet, o aún publicándose. Se mira otra vez en unas horas.
+        }
+    }
+
+    static void avisar(Context c, String titulo, String texto) {
+        NotificationManager n = c.getSystemService(NotificationManager.class);
+        n.createNotificationChannel(new NotificationChannel("versiones", "Versiones nuevas", NotificationManager.IMPORTANCE_LOW));
+        n.notify(3, new Notification.Builder(c, "versiones").setSmallIcon(R.drawable.ic_aviso).setContentTitle(titulo)
+                .setContentText(texto).setAutoCancel(true).setContentIntent(PendingIntent.getActivity(c, 3,
+                        new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
     }
 
     private static void ofrecer(final Activity a, final long nueva) {

@@ -642,7 +642,7 @@ final class Visor {
         int base = datos.papelera().length();
         for (Foto f : marcadas.values()) {
             Cola.Orden o = orden(f, true);
-            String resto = f.ruta.length() > base ? f.ruta.substring(base) : "/DCIM/Recuperadas";
+            String resto = f.ruta.length() > base ? f.ruta.substring(base) : "/Recuperadas";
             o.ruta = datos.carpeta() + resto;
             l.add(o);
         }

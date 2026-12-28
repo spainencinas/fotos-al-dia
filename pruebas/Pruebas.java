@@ -130,10 +130,12 @@ public final class Pruebas {
         return m.sincroniza(R, new Motor.Eleccion() {
             public boolean elegido(String a) { return mano.contains(a) || nuevos && !no.contains(a); }
             public boolean borra(String a) { return !guarda.contains(a); }
+            public String carpeta(String a) { return plano ? nom.carpeta(a) : a; }
+            public String album(String c) { return plano ? nom.album(c) : c; }
             public boolean decidido(String a) { return elegido(a) || no.contains(a); }
             public Set<String> aMano() { return mano; } });
     }
-    static boolean pap, prot; static Set<String> guarda = new HashSet<>(); static final String P = "Imágenes/Papelera/Mis álbumes"; static Papelera pap(Graph g) { return new Papelera(g, st, st, P); }
+    static boolean pap, prot, plano; static Nombres nom = new Nombres(); static Set<String> guarda = new HashSet<>(); static final String P = "Imágenes/Papelera/Mis álbumes"; static Papelera pap(Graph g) { return new Papelera(g, st, st, P); }
     static void papelera() throws Exception {
         nuevo(); pap = true; for (int i = 0; i < 8; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 100 + i); va();
         Files.delete(t.resolve("DCIM/Camera/a1.jpg")); o.n.remove(nube("DCIM/Camera/a2.jpg").id); N ar = o.crea("root", "Archivo", null); nube("DCIM/Camera/a3.jpg").padre = ar.id;
@@ -234,7 +236,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -243,6 +245,25 @@ public final class Pruebas {
     static float[] cara(long s, float[] base, float r) { Random z = new Random(s); float[] v = new float[128]; for (int i = 0; i < 128; i++) v[i] = (float) z.nextGaussian() * r / 11.3f + (base == null ? 0 : base[i]); return Reconocedor.normal(v); }
     static Set<Long> ids(Long... l) { return new TreeSet<>(Arrays.asList(l)); }
     static Buscador.Consulta q(String f) throws Exception { Map<String, Set<Long>> p = new LinkedHashMap<>(), g = new LinkedHashMap<>(); p.put("Periquito Pérez", ids(1L)); p.put("Ana López", ids(2L)); p.put("Ana Ruiz", ids(3L)); g.put("Familia", ids(1L, 2L)); g.put("Familia política", ids(3L)); return Buscador.entiende(f, p, g, new java.text.SimpleDateFormat("yyyy-MM-dd").parse("2026-12-27").getTime()); }
+    static void ve() throws Exception { Set<String> s = new HashSet<>(m(t).albumes().keySet()); nom.conoce(s); s.addAll(st.albumes()); Mudanza u = new Mudanza(g(), nom, s, (a, h, n) -> {}); u.haz(R); u.haz(P); }
+    static void mudanza() throws Exception {
+        Nombres n = new Nombres(); es(n.carpeta("DCIM/Camera"), "Camera", "nombre"); es(n.carpeta("Pictures/Viaje"), "Viaje", "nombre 2"); es(n.carpeta("DCIM/Viaje"), "Viaje (DCIM)", "repetido"); es(n.carpeta("dcim/camera"), "Camera", "mayúsculas"); es(n.album("viaje"), "Pictures/Viaje", "al revés"); es(n.album("Boda"), "DCIM/Boda", "nuevo de OneDrive"); es(n.carpeta("DCIM/Boda"), "Boda", "ida y vuelta");
+        String W = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images";
+        for (int corte = -1; corte < 14; corte++) { // Cortada en cualquier momento, acaba igual.
+            nuevo(); pap = true; plano = false; nom = new Nombres(); guarda.clear();
+            for (int i = 0; i < 25; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 100 + i); for (int i = 0; i < 4; i++) { pon(W + "/w" + i + ".jpg", 50 + i, 90); pon("Pictures/Viaje/v" + i + ".jpg", 60 + i, 90); pon("DCIM/Viaje/v" + i + ".jpg", 70 + i, 90); pon("DCIM/suelta" + i + ".jpg", 80 + i, 90); }
+            Files.delete(pon("DCIM/Camera/borrada.jpg", 99, 99).toPath()); pon("DCIM/Camera/borrada.jpg", 99, 99); va(); Files.delete(t.resolve("DCIM/Camera/borrada.jpg")); va(); ok(o.ruta(P + "/DCIM/Camera/borrada.jpg") != null, "papelera vieja");
+            Set<String> ids = new TreeSet<>(), antes = new TreeSet<>(); for (N x : o.n.values()) if (x.b != null) ids.add(x.id + Arrays.hashCode(x.b)); int bo = o.borradas.size(); Map<String, Long> fe = new HashMap<>(st.fe);
+            plano = true;
+            if (corte >= 0) { final int[] q = {corte}; Set<String> s = new HashSet<>(m(t).albumes().keySet()); nom.conoce(s); Graph gg = new Graph(o.url, z -> "bueno", () -> true) { void metodo(HttpURLConnection c, String me) throws IOException { if (me.equals("PATCH") || me.equals("DELETE")) { if (q[0]-- <= 0) throw new Fallo(-1, true, "Parada"); } if (me.equals("PATCH")) { c.setRequestMethod("POST"); c.setRequestProperty("X-Metodo", me); } else c.setRequestMethod(me); } }; try { Mudanza u = new Mudanza(gg, nom, s, (a, h, k) -> {}); u.haz(R); u.haz(P); } catch (Fallo f) { es(f.getMessage(), "Parada", "corte"); } }
+            prot = true; ve(); prot = false; Set<String> desp = new TreeSet<>(); for (N x : o.n.values()) if (x.b != null) desp.add(x.id + Arrays.hashCode(x.b)); es(desp, ids, "ninguna perdida ni repetida, corte " + corte);
+            ok(Arrays.equals(nube("Camera/a3.jpg").b, by(3, 103)) && nube("WhatsApp Images/w1.jpg") != null && nube("DCIM/suelta1.jpg") != null && nube("Viaje/v1.jpg") != null && o.ruta(P + "/Camera/borrada.jpg") != null, "en su álbum"); ok(nube("DCIM/Camera") == null && nube("Pictures") == null && nube("Android") == null && o.ruta(P + "/DCIM") == null, "sin rutas viejas");
+            int otro = 0; for (N x : o.n.values()) if (x.nombre.startsWith("Viaje")) otro++; es(otro, 2, "dos álbumes con el mismo nombre"); es(st.fe, fe, "fechas de papelera"); for (String b : o.borradas.subList(bo, o.borradas.size())) ok(!Movil.esFoto(b), "solo carpetas vacías");
+            quieto("tras ordenar, nada que subir ni bajar"); es(va().frenos.size(), 0, "sin freno"); int mo = o.movidas.get(); ve(); es(o.movidas.get(), mo, "segunda vez, nada");
+        }
+        Files.delete(t.resolve("DCIM/Camera/a1.jpg")); pon("DCIM/Camera/nueva.jpg", 7, 77); Motor.Resultado r = va(); ok(nube("Camera/nueva.jpg") != null && o.ruta(P + "/Camera/a1.jpg") != null, "sigue plano"); N bo = o.crea(o.ruta(R).id, "Boda", null); o.crea(bo.id, "b.jpg", by(4, 44)); va(); ok(t.resolve("DCIM/Boda/b.jpg").toFile().exists(), "álbum de OneDrive a la galería"); quieto("plano");
+        N ex = o.crea(bo.id, "Extra", null); o.crea(ex.id, "e.jpg", by(5, 45)); ve(); ok(nube("Boda/Extra/e.jpg") != null, "lo que ordena el usuario no se toca"); va(); st = new Mem(); nom = new Nombres(); r = va(); es(r.subidas.get(), 0, "reinstalada: no se repite"); pap = plano = false;
+    }
     static void caras() throws Exception {
         Reconocedor r = new Reconocedor(); float[] a = cara(1, null, 1), b = cara(2, null, 1), her = Reconocedor.normal(cara(3, a, 0.9f)); for (int i = 0; i < 5; i++) { r.muestra(1, cara(10 + i, a, 0.5f)); r.muestra(2, cara(20 + i, b, 0.5f)); }
         es(r.quien(cara(30, a, 0.5f)).persona, 1L, "es a"); ok(r.quien(cara(30, a, 0.5f)).seguro, "seguro"); ok(r.quien(cara(99, null, 1)) == null, "desconocida");

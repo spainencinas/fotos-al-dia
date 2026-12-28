@@ -4,7 +4,7 @@ App Android (11 o más) que deja iguales los álbumes elegidos del móvil y una 
 
 **Descarga:** https://github.com/spainencinas/fotos-al-dia/raw/main/fotos-al-dia.apk
 
-- En OneDrive: `Fotos de móviles/<móvil>/<álbum>` y `Fotos de móviles/Papelera/<móvil>/<álbum>`.
+- En OneDrive: `Fotos de móviles/<móvil>/<álbum>` (el nombre del álbum, sin la ruta del móvil) y `Fotos de móviles/Papelera/<móvil>/<álbum>`.
 - Lo borrado en Cámara y WhatsApp pasa a esa papelera. Lo único que la app puede borrar en OneDrive es lo que lleva allí un año (`Graph.borraCaducada`).
 - El reconocimiento de caras se hace entero en el móvil. Caras, nombres y grupos no salen de él, salvo en la copia cifrada que haga el usuario.
 - Se conecta a Microsoft (cuenta y OneDrive del usuario) y a GitHub, solo para buscar versiones nuevas. Sin servidor propio ni estadísticas.
@@ -14,7 +14,7 @@ App Android (11 o más) que deja iguales los álbumes elegidos del móvil y una 
 
 - Motor: `Motor.java` y `Cola.java`. Personas: `Caras.java`, `Reconocedor.java`, `Indice.java`, `Buscador.java` y `Mejores.java`.
 - Pruebas contra un OneDrive simulado: `pruebas/Pruebas.java`.
-- Compilar: `VERSION=6 ANDROID_JAR=… JAR_RECURSOS=… LLAVE=… CLAVE_LLAVE=… app/compilar.sh`. Sin lambdas.
+- Compilar: `VERSION=7 ANDROID_JAR=… JAR_RECURSOS=… LLAVE=… CLAVE_LLAVE=… app/compilar.sh`. Sin lambdas.
 - Publicar: subir `fotos-al-dia.apk` y `version.txt` a `main`, con la misma llave de firma. La llave no se sube nunca.
 
 ## De otros

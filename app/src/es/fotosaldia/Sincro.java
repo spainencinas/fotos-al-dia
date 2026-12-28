@@ -134,7 +134,12 @@ final class Sincro {
                 m.borrados = d.opcion("borrados");
                 m.protegida = d.opcion("ninos");
                 m.respuestas = respuestas(d);
-                r = m.sincroniza(d.carpeta(), d);
+                ordena(d, g, movil, mem, v);
+                try {
+                    r = m.sincroniza(d.carpeta(), d);
+                } finally {
+                    d.guardaNombres();
+                }
                 if (r.parada == null) {
                     nuevos(c, r.nuevos, true);
                     long hoy = System.currentTimeMillis();
@@ -149,6 +154,9 @@ final class Sincro {
                         }
                     }
                 }
+            } catch (IOException e) { // Solo puede venir de ordenar; no se sincroniza hasta que acabe.
+                r = new Motor.Resultado();
+                r.parada = e instanceof Fallo ? e.getMessage() : "No he podido hablar con OneDrive. ¿Hay internet?";
             } catch (RuntimeException e) {
                 r = new Motor.Resultado();
                 r.parada = "Error inesperado: " + e;
@@ -158,6 +166,26 @@ final class Sincro {
         } finally {
             OCUPADO.set(false);
         }
+    }
+
+    /** Una vez por carpeta: pasa lo que subieron las versiones 1 a 5 a una carpeta por álbum. */
+    private static void ordena(Datos d, Graph g, Movil movil, Memoria mem, Motor.Vista v) throws IOException {
+        if (d.carpeta().equals(d.e.getString("ordenada", ""))) return;
+        Nombres n = d.nombres();
+        java.util.Set<String> suyos = movil.albumes().keySet(), todos = new java.util.HashSet<>(suyos);
+        n.conoce(d.aMano());
+        n.conoce(suyos);
+        d.guardaNombres(); // Antes de mover nada, para que al seguir otro día los nombres sean los mismos.
+        todos.addAll(d.aMano());
+        todos.addAll(mem.albumes());
+        try {
+            Mudanza m = new Mudanza(g, n, todos, v);
+            m.haz(d.carpeta());
+            m.haz(d.papelera());
+        } finally {
+            d.guardaNombres();
+        }
+        d.e.edit().putString("ordenada", d.carpeta()).commit();
     }
 
     // --- Álbumes nuevos ---
@@ -252,7 +280,7 @@ final class Sincro {
 
     // --- Programación ---
 
-    static final int CADA_HORA = 1, HAY_FOTOS = 2, YA = 3, COLA = 4, CARAS = 5;
+    static final int CADA_HORA = 1, HAY_FOTOS = 2, YA = 3, COLA = 4, CARAS = 5, VERSION = 6;
 
     private static JobInfo.Builder trabajo(Context c, int id, String red) {
         JobInfo.Builder b = new JobInfo.Builder(id, new ComponentName(c, SincroJob.class));
@@ -269,7 +297,7 @@ final class Sincro {
         JobScheduler s = c.getSystemService(JobScheduler.class);
         Datos d = new Datos(c);
         if (!listo(d)) {
-            s.cancelAll();
+            for (int i = CADA_HORA; i <= CARAS; i++) s.cancel(i);
             return;
         }
         if (cambio) {
@@ -284,6 +312,13 @@ final class Sincro {
         else if (cambio || s.getPendingJob(CARAS) == null) s.schedule(trabajo(c, CARAS, d.red()).setPeriodic(2 * 3600000)
                 .setRequiresCharging(true).setPersisted(true).build());
         if (s.getPendingJob(HAY_FOTOS) == null) vigila(c);
+    }
+
+    /** Mira cada pocas horas si hay una versión nueva, aunque no se abra la app. */
+    static void versiones(Context c, boolean cambio) {
+        JobScheduler s = c.getSystemService(JobScheduler.class);
+        if (cambio || s.getPendingJob(VERSION) == null) s.schedule(trabajo(c, VERSION, new Datos(c).red())
+                .setPeriodic(4 * 3600000).setRequiresBatteryNotLow(true).setPersisted(true).build());
     }
 
     /** Android avisa cuando cambia la galería. Sirve también para ver álbumes nuevos, aunque no haya conexión. */

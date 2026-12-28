@@ -25,6 +25,8 @@ public final class SincroJob extends JobService {
                 if (id == Sincro.HAY_FOTOS) {
                     Sincro.nuevos(SincroJob.this, null, true);
                     Sincro.pronto(SincroJob.this);
+                } else if (id == Sincro.VERSION) {
+                    Actualizador.enFondo(SincroJob.this);
                 } else if (id == Sincro.CARAS) {
                     if (Escaner.enMarcha()) bien = true;
                     else {
@@ -42,7 +44,7 @@ public final class SincroJob extends JobService {
                 // El aviso de fotos nuevas se pierde al reiniciar el móvil: se vuelve a poner aquí.
                 if (id == Sincro.CADA_HORA) Sincro.programa(SincroJob.this, false);
                 if (!VIVOS.remove(id)) return; // Android ya lo ha dado por terminado.
-                jobFinished(p, !bien && id != Sincro.HAY_FOTOS && id != Sincro.CADA_HORA && new Datos(SincroJob.this).conSesion());
+                jobFinished(p, !bien && id != Sincro.HAY_FOTOS && id != Sincro.CADA_HORA && id != Sincro.VERSION && new Datos(SincroJob.this).conSesion());
                 if (id == Sincro.HAY_FOTOS) Sincro.vigila(SincroJob.this);
             }
         }, "sincro" + id).start();
@@ -57,6 +59,7 @@ public final class SincroJob extends JobService {
             Sincro.vigila(this);
             return false;
         }
+        if (id == Sincro.VERSION) return false; // Vuelve a mirar en unas horas.
         if (id == Sincro.CARAS) {
             if (corre5) Escaner.parar = true;
             return true;
