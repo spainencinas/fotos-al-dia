@@ -239,7 +239,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -311,6 +311,10 @@ public final class Pruebas {
             N a7 = nube("Camera/a7.jpg"); o.oculta = a7.id; r = va(); es(r.borradasMovil, 0, "lista con retraso: no se toca"); o.oculta = null; quieto("retraso " + modo);
         }
         o.recuerda = 0; plano = pap = false;
+    }
+    static void cuentas() throws Exception {
+        nuevo(); for (int i = 0; i < 6; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 60 + i); va(); N c = nube("DCIM/Camera"); for (int i = 0; i < 4; i++) o.crea(c.id, "vieja" + i + ".jpg", by(80 + i, 100)); for (int i = 0; i < 3; i++) o.crea(c.id, "vacia" + i + ".jpg", new byte[0]); pon("DCIM/Camera/nueva.jpg", 9, 9);
+        Motor.Resultado r = va(); Motor.Cuenta q = r.cuentas.get("DCIM/Camera"); es(q.movil + "/" + q.nube + "/" + q.bajar + "/" + q.subir + "/" + q.vacias + "/" + q.bytes, "7/13/4/1/3/400", "cuentas"); es(r.bajadas.get(), 4, "las vacías no se bajan"); r = va(); q = r.cuentas.get("DCIM/Camera"); es(q.movil + "/" + q.nube + "/" + q.bajar + "/" + q.subir + "/" + q.vacias, "11/14/0/0/3", "al acabar solo se diferencian en las vacías"); quieto("cuentas");
     }
     static void sueltos() throws Exception {
         String L = " (no sincronizado)"; nuevo(); plano = true; nom = new Nombres(); guarda.clear(); nuevos = false; mano.add("DCIM/Viaje"); mano.add("DCIM/Camera");

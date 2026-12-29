@@ -800,12 +800,29 @@ public final class MainActivity extends Activity {
         caja.addView(Pinta.texto(this, t, 19, Pinta.ACENTO, true), Pinta.ancho(this, 26));
     }
 
+    /** Lo que se vio en la última sincronización: cuántas en cada lado y qué falta. */
+    private String cuentas(String a) {
+        try {
+            JSONObject j = new JSONObject(datos.e.getString("cuentas", "{}")).optJSONObject(Motor.clave(a));
+            if (j == null) return "";
+            java.text.NumberFormat f = java.text.NumberFormat.getInstance(new java.util.Locale("es", "ES"));
+            StringBuilder s = new StringBuilder("\n\nAl empezar la última sincronización:\nMóvil: " + f.format(j.getInt("m")) + " · OneDrive: " + f.format(j.getInt("n")));
+            if (j.getInt("b") > 0) s.append("\nPor bajar al móvil: ").append(f.format(j.getInt("b"))).append(" (")
+                    .append(android.text.format.Formatter.formatShortFileSize(this, j.getLong("t"))).append(")");
+            if (j.getInt("s") > 0) s.append("\nPor subir: ").append(f.format(j.getInt("s")));
+            if (j.getInt("v") > 0) s.append("\nVacías en OneDrive (0 bytes, no se pueden copiar): ").append(f.format(j.getInt("v")));
+            return s.toString();
+        } catch (JSONException e) {
+            return "";
+        }
+    }
+
     private static String detalle(String a, int n) {
         return a + "\n" + (n == 0 ? "Está en OneDrive" : n == 1 ? "1 foto" : n + " fotos");
     }
 
     private Switch album(final String a, int n, final boolean yaMismo) {
-        Switch s = interruptor(a.substring(a.lastIndexOf('/') + 1), detalle(a, n), datos.elegido(a), new CompoundButton.OnCheckedChangeListener() {
+        Switch s = interruptor(a.substring(a.lastIndexOf('/') + 1), detalle(a, n) + (datos.elegido(a) ? cuentas(a) : ""), datos.elegido(a), new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton b, boolean v) {
                 datos.elige(a, v);

@@ -69,7 +69,14 @@ final class Motor {
         int faltanMovil, faltanNube;
     }
 
+    /** Cuentas de un álbum al empezar a mirarlo, para que se vea por qué no coinciden los dos lados. */
+    static final class Cuenta {
+        int movil, nube, vacias, bajar, subir;
+        long bytes; // Lo que ocupa lo que falta por bajar.
+    }
+
     static final class Resultado {
+        final Map<String, Cuenta> cuentas = new TreeMap<>();
         final AtomicInteger subidas = new AtomicInteger(), bajadas = new AtomicInteger();
         int borradasNube, borradasMovil;
         final List<String> problemas = Collections.synchronizedList(new ArrayList<String>());
@@ -298,7 +305,11 @@ final class Motor {
         for (File f : movil.fotos(album)) if (l.put(clave(f.getName()), f) != null) repetidas.add(clave(f.getName()));
         Map<String, Graph.Item> r = new HashMap<>();
         Carpeta c = arbol.get(clave(enNube));
-        if (c != null) for (Graph.Item i : c.hijos) if (!i.carpeta && Movil.esFoto(i.nombre) && i.tam > 0) r.put(clave(i.nombre), i);
+        Cuenta q = new Cuenta();
+        if (c != null) for (Graph.Item i : c.hijos) if (!i.carpeta && Movil.esFoto(i.nombre)) {
+            if (i.tam > 0) r.put(clave(i.nombre), i);
+            else q.vacias++; // Archivos de 0 bytes: no hay foto dentro que copiar.
+        }
         Map<String, Fila> s = estado.filas(ak);
 
         Integer respuesta = respuestas.get(ak);
@@ -324,6 +335,15 @@ final class Motor {
             f.faltanNube = faltanNube;
             res.frenos.add(f);
         }
+
+        q.movil = l.size();
+        q.nube = r.size() + q.vacias;
+        for (Map.Entry<String, Graph.Item> e : r.entrySet()) if (!l.containsKey(e.getKey()) && !s.containsKey(e.getKey())) {
+            q.bajar++;
+            q.bytes += e.getValue().tam;
+        }
+        for (String k : l.keySet()) if (!r.containsKey(k) && !s.containsKey(k)) q.subir++;
+        res.cuentas.put(album, q);
 
         List<Tarea> copias = new ArrayList<>(), quitas = new ArrayList<>();
         Set<String> todas = new TreeSet<>(l.keySet());

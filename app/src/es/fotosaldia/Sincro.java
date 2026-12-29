@@ -299,6 +299,13 @@ final class Sincro {
             for (Motor.Freno x : r.frenos)
                 f.put(new JSONObject().put("album", x.album).put("movil", x.faltanMovil).put("nube", x.faltanNube));
             if (r.parada == null || !r.cambios.isEmpty()) d.e.edit().putString("cambios", new JSONArray(r.cambios).toString()).apply();
+            JSONObject q = new JSONObject(d.e.getString("cuentas", "{}"));
+            for (Map.Entry<String, Motor.Cuenta> x : r.cuentas.entrySet()) {
+                Motor.Cuenta y = x.getValue();
+                q.put(Motor.clave(x.getKey()), new JSONObject().put("m", y.movil).put("n", y.nube).put("v", y.vacias)
+                        .put("b", y.bajar).put("s", y.subir).put("t", y.bytes).put("c", System.currentTimeMillis()));
+            }
+            d.e.edit().putString("cuentas", q.toString()).apply();
             StringBuilder s = new StringBuilder();
             suma(s, r.subidas.get(), "subida", "subidas");
             suma(s, r.bajadas.get(), "bajada", "bajadas");
