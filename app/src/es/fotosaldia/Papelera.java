@@ -26,6 +26,7 @@ final class Papelera {
     private final Fechas fechas;
     private final Map<String, String> carpetas = new HashMap<>();
     final String ruta;
+    Historial.Diario diario;
 
     Papelera(Graph nube, Graph.Subidas subidas, Fechas fechas, String ruta) {
         this.nube = nube;
@@ -73,7 +74,10 @@ final class Papelera {
             Long t = m.get(i.id);
             if (t == null) fechas.fecha(i.id, ahora);
             else if (ahora - t > UN_ANO) {
-                if (nube.borraCaducada(i, id)) n++;
+                if (nube.borraCaducada(i, id)) {
+                    n++;
+                    if (diario != null) diario.apunta(Historial.CADUCADA, "", i.nombre, "Llevaba más de un año en la papelera", i.tam);
+                }
                 continue;
             }
             vistas.add(i.id);

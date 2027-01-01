@@ -283,6 +283,14 @@ public final class MainActivity extends Activity {
             ajustes();
             return;
         }
+        if (pantalla.equals("tipo")) {
+            sesion(mirada, desdeTodo);
+            return;
+        }
+        if (pantalla.equals("sesion") && desdeTodo) {
+            historial();
+            return;
+        }
         if (!pantalla.equals("inicio") && Sincro.listo(datos)) {
             Sincro.programa(this, false);
             inicio();
@@ -880,21 +888,6 @@ public final class MainActivity extends Activity {
 
         final boolean ninos = datos.opcion("ninos");
         if (!marcha && !ninos) frenos();
-        final List<String> cambios = Sincro.lista(datos, "cambios");
-        if (!marcha && !ninos && !cambios.isEmpty()) paso("Ver qué se ha quitado y por qué", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                nueva("cambios", "Lo que se ha quitado", "En la última sincronización. Todas están guardadas en la papelera: Ajustes > Papelera.");
-                paso("Que la Galería se ponga al día", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        refresca(cambios);
-                    }
-                }, true);
-                nota("Púlsalo si alguna de estas sigue saliendo en la Galería.");
-                for (String x : cambios) nota("• " + x);
-            }
-        }, false);
         if (!ninos) {
             int nuevos = Sincro.pendientes(datos).size();
             if (nuevos > 0) fila(nuevos == 1 ? "Hay 1 álbum nuevo" : "Hay " + nuevos + " álbumes nuevos", "Toca para decidir si se sincronizan.", new View.OnClickListener() {
@@ -921,6 +914,21 @@ public final class MainActivity extends Activity {
             }
         }, !marcha);
         if (!marcha) problemas();
+        if (ninos) paso("Ver el historial", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                conPadres(new Runnable() {
+                    @Override
+                    public void run() {
+                        historial();
+                    }
+                });
+            }
+        }, false);
+        else {
+            apartado("Historial");
+            sesiones(8, 0, false);
+        }
         final int mia = vez;
         h.postDelayed(new Runnable() {
             @Override
@@ -935,6 +943,146 @@ public final class MainActivity extends Activity {
                 h.postDelayed(this, 700);
             }
         }, 700);
+    }
+
+    // --- Historial ---
+
+    private long mirada;
+    private boolean desdeTodo;
+
+    private void historial() {
+        nueva("historial", "Historial", "Toca una sincronización para ver foto a foto lo que hizo. Se guarda 90 días, solo en este móvil.");
+        sesiones(50, 0, true);
+    }
+
+    private void sesiones(final int cuantas, final int desde, final boolean todo) {
+        List<Historial.Sesion> l = Memoria.de(this).sesiones(cuantas + 1, desde);
+        if (l.isEmpty()) nota("Aquí saldrá cada sincronización a partir de ahora.");
+        long ahora = System.currentTimeMillis();
+        for (int i = 0; i < Math.min(cuantas, l.size()); i++) {
+            final Historial.Sesion s = l.get(i);
+            boolean ya = s.id == Sincro.sesion;
+            LinearLayout c = tarjeta();
+            c.addView(Pinta.texto(this, Historial.cuando(s, ahora), 17, Pinta.TEXTO, true));
+            if (ya || s.fin == 0 || s.como != null) c.addView(Pinta.texto(this, Historial.estado(s, ya), 14, ya ? Pinta.ACENTO : Pinta.ERROR, true));
+            c.addView(Pinta.texto(this, Historial.resumen(s), 15, Pinta.SUAVE, false));
+            String t = Historial.seguidas(s, ahora);
+            if (t != null) c.addView(Pinta.texto(this, t, 14, Pinta.SUAVE, false));
+            c.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sesion(s.id, todo);
+                }
+            });
+        }
+        if (l.size() > cuantas) paso(todo ? "Ver más" : "Ver todo el historial", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (todo) {
+                    caja.removeView(v);
+                    sesiones(cuantas, desde + cuantas, true);
+                } else historial();
+            }
+        }, false);
+    }
+
+    /** Una sincronización por dentro. */
+    private void sesion(final long id, final boolean todo) {
+        final Memoria mem = Memoria.de(this);
+        Historial.Sesion s = mem.sesion(id);
+        if (s == null) { // Se ha juntado con la anterior, o ya ha caducado.
+            inicio();
+            return;
+        }
+        mirada = id;
+        desdeTodo = todo;
+        long ahora = System.currentTimeMillis();
+        boolean ya = id == Sincro.sesion;
+        nueva("sesion", Historial.cuando(s, ahora), null);
+        LinearLayout c = tarjeta();
+        c.addView(Pinta.texto(this, Historial.estado(s, ya), 20, !ya && (s.fin == 0 || s.como != null) ? Pinta.ERROR : Pinta.TEXTO, true));
+        String t = Historial.seguidas(s, ahora);
+        StringBuilder b = new StringBuilder();
+        if (s.como != null) b.append(s.como).append('\n');
+        else if (!ya && s.fin == 0) b.append("Android cerró la app o se apagó el móvil. Lo que faltaba se hace en la siguiente.\n");
+        if (s.cola) b.append("Solo cambios de carpeta pedidos en el visor.\n");
+        if (t != null) b.append(t).append('\n');
+        else if (ya) b.append("Lleva ").append(Historial.duracion(ahora - s.inicio)).append('\n');
+        else if (s.fin > 0) b.append("Duró ").append(Historial.duracion(s.fin - s.inicio)).append('\n');
+        b.append(Historial.resumen(s));
+        c.addView(Pinta.texto(this, b, 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
+        if (ya) paso("Actualizar", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sesion(id, todo);
+            }
+        }, false);
+        for (int i = 0; i < Historial.TIPOS; i++) {
+            final int tipo = i;
+            if (s.n[tipo] == 0) continue;
+            apartado(Historial.titulo(tipo) + ": " + Historial.numero(s.n[tipo]));
+            Map<String, Integer> m = mem.porAlbum(id, tipo);
+            if (m.size() > 1) {
+                StringBuilder a = new StringBuilder();
+                int ocultas = 0;
+                for (Map.Entry<String, Integer> e : m.entrySet()) {
+                    if (datos.oculto(e.getKey())) ocultas += e.getValue();
+                    else a.append(a.length() == 0 ? "" : "\n").append(deAlbum(e.getKey())).append(": ").append(Historial.numero(e.getValue()));
+                }
+                if (ocultas > 0) a.append(a.length() == 0 ? "" : "\n").append("Álbumes ocultos: ").append(Historial.numero(ocultas));
+                nota(a.toString());
+            }
+            movimientos(mem.movimientos(id, tipo, 0, 15));
+            if (s.n[tipo] > 15) paso("Ver todas (" + Historial.numero(s.n[tipo]) + ")", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    nueva("tipo", Historial.titulo(tipo), null);
+                    mas(id, tipo, 0);
+                }
+            }, false);
+            if (tipo == Historial.QUITADA) {
+                paso("Que la Galería se ponga al día", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        refresca(mem.movimientos(id, tipo, 0, 5000));
+                    }
+                }, false);
+                nota("Púlsalo si alguna de estas sigue saliendo en la Galería.");
+            }
+            if (tipo == Historial.PAPELERA) nota("Se guardan un año en la papelera de OneDrive.");
+        }
+    }
+
+    /** Añade las siguientes cien. */
+    private void mas(final long id, final int tipo, final int desde) {
+        List<Historial.Movimiento> l = Memoria.de(this).movimientos(id, tipo, desde, 101);
+        movimientos(l.subList(0, Math.min(100, l.size())));
+        if (l.size() > 100) paso("Ver más", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                caja.removeView(v);
+                mas(id, tipo, desde + 100);
+            }
+        }, false);
+    }
+
+    private static String deAlbum(String a) {
+        return a == null || a.isEmpty() ? "OneDrive" : a.substring(a.lastIndexOf('/') + 1);
+    }
+
+    private void movimientos(List<Historial.Movimiento> l) {
+        if (l.isEmpty()) return;
+        LinearLayout c = tarjeta();
+        boolean primera = true;
+        for (Historial.Movimiento m : l) {
+            boolean oculta = m.album != null && datos.oculto(m.album);
+            c.addView(Pinta.texto(this, oculta ? "De un álbum oculto" : m.nombre, 15, Pinta.TEXTO, false), Pinta.ancho(this, primera ? 0 : 12));
+            primera = false;
+            String t = Historial.hora(m.cuando) + (oculta ? "" : " · " + deAlbum(m.album))
+                    + (m.tam > 0 ? " · " + android.text.format.Formatter.formatShortFileSize(this, m.tam) : "")
+                    + (m.porque == null || oculta ? "" : "\n" + m.porque);
+            c.addView(Pinta.texto(this, t, 13, Pinta.SUAVE, false));
+        }
     }
 
     private void cola() {
@@ -1035,17 +1183,16 @@ public final class MainActivity extends Activity {
     }
 
     /** Las quitadas que ya no están en el disco: se hace que la galería reciba el aviso de borrado. */
-    private void refresca(final List<String> cambios) {
+    private void refresca(final List<Historial.Movimiento> quitadas) {
         di("Poniendo al día la Galería…");
         fondo(new Trabajo<int[]>() {
             @Override
             public int[] haz() throws Exception {
                 File raiz = Sincro.movil(MainActivity.this).raiz;
                 int bien = 0, estan = 0;
-                for (String x : cambios) {
-                    int p = x.indexOf(": ");
-                    if (p < 0 || !Movil.rutaBuena(x.substring(0, p))) continue;
-                    File f = new File(raiz, x.substring(0, p));
+                for (Historial.Movimiento x : quitadas) {
+                    if (!Movil.rutaBuena(x.album + "/" + x.nombre)) continue;
+                    File f = new File(raiz, x.album + "/" + x.nombre);
                     if (f.exists()) estan++;
                     else if (Galeria.fuerza(MainActivity.this, f)) bien++;
                 }
@@ -1134,7 +1281,10 @@ public final class MainActivity extends Activity {
                     paso("Sigue saliendo en la Cámara: que la olvide", new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            refresca(Collections.singletonList("DCIM/Camera/" + t + ": "));
+                            Historial.Movimiento m = new Historial.Movimiento();
+                            m.album = "DCIM/Camera";
+                            m.nombre = t;
+                            refresca(Collections.singletonList(m));
                         }
                     }, true);
                 if (!fantasmas.isEmpty()) paso("Que la Galería olvide las que ya no existen", new View.OnClickListener() {
@@ -1729,10 +1879,10 @@ public final class MainActivity extends Activity {
         LinearLayout todo = Pinta.columna(this), c = Pinta.columna(this);
         todo.addView(c, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         boolean ver = datos.opcion("soloVer") && datos.conSesion();
-        if ((Sincro.listo(datos) || ver) && "inicio cambios donde albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
+        if ((Sincro.listo(datos) || ver) && "inicio historial sesion tipo donde albumes fotos papelera ocultos ajustes personas persona quien creador".contains(cual)) {
             LinearLayout b = new LinearLayout(this);
             b.setBackgroundColor(Pinta.TARJETA);
-            if (!ver) pestana(b, "Inicio", cual.equals("inicio"), new Runnable() {
+            if (!ver) pestana(b, "Inicio", "inicio historial sesion tipo".contains(cual), new Runnable() {
                 @Override
                 public void run() {
                     inicio();

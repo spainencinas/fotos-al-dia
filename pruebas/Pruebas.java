@@ -126,7 +126,7 @@ public final class Pruebas {
     static Motor.Resultado va() {
         boolean[] caducado = {true};
         Graph g = g();
-        Motor m = new Motor(g, new Movil(t.toFile()), st, (a, h, n) -> {}); m.borrados = borrados; m.respuestas = resp; m.reciente = reciente; m.protegida = prot; if (pap) m.papelera = pap(g);
+        Motor m = new Motor(g, new Movil(t.toFile()), st, (a, h, n) -> {}); m.borrados = borrados; m.respuestas = resp; m.reciente = reciente; m.protegida = prot; if (pap) m.papelera = pap(g); m.diario = diario;
         return m.sincroniza(R, eleccion());
     }
     static Motor.Eleccion eleccion() {
@@ -160,7 +160,7 @@ public final class Pruebas {
         Graph g = new Graph(o.url, ren -> { if (ren) caducado[0] = false; return caducado[0] ? "viejo" : "bueno"; }, () -> sigue.get()) { void metodo(HttpURLConnection c, String m) throws IOException { if (m.equals("PATCH")) { c.setRequestMethod("POST"); c.setRequestProperty("X-Metodo", m); } else c.setRequestMethod(m); } }; g.espera = 5; g.puedeBorrar = !prot; return g;
     }
     static long on; static void orden(boolean mover, String album, String nombre, String id, N d) { Cola.Orden x = new Cola.Orden(); x.n = ++on; x.mover = mover; x.album = album; x.nombre = nombre; x.id = id; x.destino = d.id; st.co.add(x); }
-    static Cola cola(String para) { Cola c = new Cola(g(), new Movil(t.toFile()), st, st); String p = c.procesa((a, h, n) -> {}); ok(para == null ? p == null : p != null && p.contains(para), "cola " + p); return c; }
+    static Cola cola(String para) { Cola c = new Cola(g(), new Movil(t.toFile()), st, st); c.diario = diario; String p = c.procesa((a, h, n) -> {}); ok(para == null ? p == null : p != null && p.contains(para), "cola " + p); return c; }
     static void visor() throws Exception {
         nuevo(); for (int i = 0; i < 40; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 100 + i); va();
         N ar = o.crea("root", "Archivo", null), an = o.crea(ar.id, "2024", null), lu = o.crea(an.id, "Cádiz", null), ga = o.crea(ar.id, "2025", null); o.crea(lu.id, "a1.jpg", by(77, 50));
@@ -239,7 +239,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); historial(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -281,7 +281,7 @@ public final class Pruebas {
         N pv = o.ruta("IMAGENES/Papelera"); pv.padre = o.ruta("Imágenes").id; Rastro.papelera(g(), P, "IMAGENES/Papelera/Mis álbumes"); ok(o.ruta("IMAGENES/Papelera/Mis álbumes/Camera/a0.jpg") != null && o.ruta("Imágenes") == null, "la papelera la sigue"); ok(o.ruta(nueva).id.equals(rr.id), "la misma carpeta");
         o.n.remove(rr.id); es(Rastro.busca(g(), st, nom), null, "si se ha borrado, no se inventa otra");
         nuevo(); nom = new Nombres(); for (int i = 0; i < 12; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 60 + i); va(); final N cam = nube("Camera"), a3 = nube("Camera/a3.jpg"); // Lista de OneDrive con retraso
-        o.oculta = a3.id; r = va(); es(r.borradasMovil, 0, "sigue allí: no se quita del móvil"); ok(t.resolve("DCIM/Camera/a3.jpg").toFile().exists(), "sigue en el móvil"); o.oculta = null; quieto("retraso"); o.n.remove(a3.id); r = va(); es(r.cambios.size(), 1, "explicado"); ok(r.cambios.get(0).contains("a3.jpg") && r.cambios.get(0).contains("se ha borrado"), "motivo"); plano = pap = false;
+        o.oculta = a3.id; r = va(); es(r.borradasMovil, 0, "sigue allí: no se quita del móvil"); ok(t.resolve("DCIM/Camera/a3.jpg").toFile().exists(), "sigue en el móvil"); o.oculta = null; quieto("retraso"); o.n.remove(a3.id); ap.clear(); r = va(); es(ap.size(), 1, "explicado"); ok(ap.get(0).contains("a3.jpg") && ap.get(0).contains("Se ha borrado"), "motivo"); plano = pap = false;
     }
     static void borradas() throws Exception {
         nuevo(); Movil m = m(t); pon("DCIM/Camera/a.jpg", 1, 50); m.tira(t.resolve("DCIM/Camera/a.jpg").toFile(), "DCIM/Camera"); es(m.papelera().size(), 1, "una"); es(m.papelera().get(0).ruta, "DCIM/Camera/a.jpg", "con su nombre"); ok(!Movil.esFoto(m.papelera().get(0).archivo.getName()), "no parece una foto");
@@ -311,6 +311,19 @@ public final class Pruebas {
             N a7 = nube("Camera/a7.jpg"); o.oculta = a7.id; r = va(); es(r.borradasMovil, 0, "lista con retraso: no se toca"); o.oculta = null; quieto("retraso " + modo);
         }
         o.recuerda = 0; plano = pap = false;
+    }
+    static List<String> ap = new CopyOnWriteArrayList<>(); static Historial.Diario diario = (k, a, n, q, z) -> ap.add(k + "|" + a + "|" + n + "|" + q + "|" + z);
+    static String ap() { List<String> l = new ArrayList<>(ap); Collections.sort(l); ap.clear(); return l.toString(); }
+    static Historial.Sesion ses(long fin, String como, int... n) { Historial.Sesion s = new Historial.Sesion(); s.inicio = fin; s.fin = fin; s.como = como; for (int i = 0; i < n.length; i++) s.n[i] = n[i]; return s; }
+    static void historial() throws Exception {
+        nuevo(); pap = plano = true; nom = new Nombres(); ap.clear(); for (int i = 0; i < 9; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 100 + i); Motor.Resultado r = va(); es(ap.size(), r.subidas.get(), "una línea por subida"); ok(ap().startsWith("[0|DCIM/Camera/a0.jpg".replace("/a0", "|a0") + "|null|100,"), "subidas"); va(); es(ap(), "[]", "sin cambios no apunta nada");
+        pon("DCIM/Camera/a0.jpg", 70, 170); Files.delete(t.resolve("DCIM/Camera/a1.jpg")); N b = nube("Camera/a2.jpg"); o.n.remove(b.id); N c = nube("Camera/a3.jpg"); c.b = by(71, 171); c.v++; o.crea(nube("Camera").id, "n.jpg", by(72, 172)); N ar = o.crea("root", "Archivo", null); nube("Camera/a4.jpg").padre = ar.id;
+        r = va(); es(ap(), "[0|DCIM/Camera|a0.jpg|Había cambiado en el móvil|170, 1|DCIM/Camera|a3.jpg|Había cambiado en OneDrive|171, 1|DCIM/Camera|n.jpg|null|172, 2|DCIM/Camera|a2.jpg|Se ha borrado en OneDrive|102, 2|DCIM/Camera|a4.jpg|En OneDrive se ha cambiado de carpeta|104, 3|DCIM/Camera|a1.jpg|Ya no estaba en el móvil|101]", "cada movimiento, con su motivo");
+        es(r.subidas.get() + "/" + r.bajadas.get() + "/" + r.borradasMovil + "/" + r.borradasNube, "1/2/2/1", "las cuentas coinciden"); st.fe.put(o.ruta(P + "/Camera/a1.jpg").id, 1L); Papelera p = pap(g()); p.diario = diario; es(p.caduca(System.currentTimeMillis()), 1, "caduca"); es(ap(), "[6||a1.jpg|Llevaba más de un año en la papelera|101]", "caducada");
+        nuevos = false; no.add("DCIM/Camera"); va(); es(ap(), "[5|DCIM/Camera|Camera (no sincronizado)|El álbum ya no se sincroniza|0]", "soltado"); no.clear(); mano.add("DCIM/Camera"); va(); es(ap(), "[5|DCIM/Camera|Camera|El álbum se vuelve a sincronizar|0]", "vuelto"); pap = plano = false; nuevos = true; mano.clear();
+        long h = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").parse("2027-01-01 15:00").getTime(); Historial.Sesion v = ses(h, null); ok(Historial.juntar(v, ses(h + 1, null)), "dos sin cambios"); ok(!Historial.juntar(null, v) && !Historial.juntar(ses(h, null, 1), v) && !Historial.juntar(v, ses(h, null, 0, 2)) && !Historial.juntar(v, ses(h, "x")) && !Historial.juntar(ses(0, null), v) && Historial.juntar(ses(h, "x"), ses(h, "x")), "las demás no se juntan");
+        es(Historial.resumen(v), "Sin cambios", "vacía"); es(Historial.resumen(ses(h, null, 1, 12345, 0, 2)), "1 subida · 12.345 bajadas · 2 a la papelera de OneDrive", "resumen"); es(Historial.cuando(v, h), "Hoy, 15:00", "hoy"); es(Historial.dia(h - 86400000L, h), "Ayer", "ayer, con cambio de año"); ok(Historial.dia(h - 5 * 86400000L, h).startsWith("27 de diciembre"), "antes"); v.veces = 5; es(Historial.seguidas(v, h), "5 comprobaciones seguidas; la última, hoy a las 15:00", "seguidas");
+        es(Historial.duracion(400) + Historial.duracion(61000) + Historial.duracion(7500000), "menos de 1 s1 min 1 s2 h 5 min", "duración"); es(Historial.estado(ses(0, null), true) + Historial.estado(ses(0, null), false) + Historial.estado(ses(h, "x"), false), "En marchaSe cortó a mediasSin terminar", "estado");
     }
     static void cuentas() throws Exception {
         nuevo(); for (int i = 0; i < 6; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 60 + i); va(); N c = nube("DCIM/Camera"); for (int i = 0; i < 4; i++) o.crea(c.id, "vieja" + i + ".jpg", by(80 + i, 100)); for (int i = 0; i < 3; i++) o.crea(c.id, "vacia" + i + ".jpg", new byte[0]); pon("DCIM/Camera/nueva.jpg", 9, 9);

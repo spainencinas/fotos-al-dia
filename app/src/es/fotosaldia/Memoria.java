@@ -23,7 +23,7 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
     }
 
     private Memoria(Context c) {
-        super(c, "memoria.db", null, 2);
+        super(c, "memoria.db", null, 3);
     }
 
     @Override
@@ -31,11 +31,20 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
         d.execSQL("CREATE TABLE fotos(album TEXT, clave TEXT, nombre TEXT, id TEXT, hash TEXT, ctag TEXT, tam INTEGER,"
                 + " fecha INTEGER, tamnube INTEGER, PRIMARY KEY(album, clave))");
         d.execSQL("CREATE TABLE subidas(clave TEXT PRIMARY KEY, url TEXT)");
-        onUpgrade(d, 1, 2);
+        onUpgrade(d, 1, 3);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int a, int b) {
+        if (a < 2) dos(d);
+        d.execSQL("CREATE TABLE sesiones(id INTEGER PRIMARY KEY AUTOINCREMENT, inicio INTEGER, fin INTEGER DEFAULT 0,"
+                + " veces INTEGER DEFAULT 1, cola INTEGER, como TEXT)");
+        d.execSQL("CREATE TABLE movimientos(n INTEGER PRIMARY KEY AUTOINCREMENT, sesion INTEGER, tipo INTEGER, album TEXT,"
+                + " nombre TEXT, porque TEXT, cuando INTEGER, tam INTEGER)");
+        d.execSQL("CREATE INDEX porsesion ON movimientos(sesion, tipo)");
+    }
+
+    private static void dos(SQLiteDatabase d) {
         d.execSQL("CREATE TABLE cola(n INTEGER PRIMARY KEY AUTOINCREMENT, mover INTEGER, album TEXT, nombre TEXT, id TEXT,"
                 + " destino TEXT, ruta TEXT, error TEXT)");
         d.execSQL("CREATE TABLE papelera(id TEXT PRIMARY KEY, cuando INTEGER)");
@@ -204,11 +213,117 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
         getWritableDatabase().delete("papelera", "id=?", new String[]{id});
     }
 
+    // --- Historial de sincronizaciones ---
+
+    long empieza(boolean cola) {
+        long ahora = System.currentTimeMillis();
+        SQLiteDatabase d = getWritableDatabase();
+        d.execSQL("DELETE FROM sesiones WHERE inicio<? OR id NOT IN (SELECT id FROM sesiones ORDER BY id DESC LIMIT " + Historial.MAXIMO + ")",
+                new Object[]{ahora - Historial.TIEMPO});
+        d.execSQL("DELETE FROM movimientos WHERE sesion NOT IN (SELECT id FROM sesiones)");
+        ContentValues v = new ContentValues();
+        v.put("inicio", ahora);
+        v.put("cola", cola ? 1 : 0);
+        return d.insert("sesiones", null, v);
+    }
+
+    void movimiento(long sesion, int tipo, String album, String nombre, String porque, long tam) {
+        ContentValues v = new ContentValues();
+        v.put("sesion", sesion);
+        v.put("tipo", tipo);
+        v.put("album", album);
+        v.put("nombre", nombre);
+        v.put("porque", porque);
+        v.put("cuando", System.currentTimeMillis());
+        v.put("tam", tam);
+        getWritableDatabase().insert("movimientos", null, v);
+    }
+
+    void termina(long id, String como) {
+        SQLiteDatabase d = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("fin", System.currentTimeMillis());
+        v.put("como", como);
+        d.update("sesiones", v, "id=?", new String[]{Long.toString(id)});
+        List<Historial.Sesion> l = sesiones("WHERE id<=" + id, 2, 0);
+        if (l.size() < 2 || l.get(0).id != id || !Historial.juntar(l.get(1), l.get(0))) return;
+        d.beginTransaction();
+        try {
+            d.execSQL("UPDATE sesiones SET fin=?, veces=veces+1 WHERE id=?", new Object[]{l.get(0).fin, l.get(1).id});
+            d.delete("sesiones", "id=?", new String[]{Long.toString(id)});
+            d.setTransactionSuccessful();
+        } finally {
+            d.endTransaction();
+        }
+    }
+
+    /** Las últimas, de la más nueva a la más vieja. */
+    List<Historial.Sesion> sesiones(int cuantas, int desde) {
+        return sesiones("", cuantas, desde);
+    }
+
+    Historial.Sesion sesion(long id) {
+        List<Historial.Sesion> l = sesiones("WHERE id=" + id, 1, 0);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    private List<Historial.Sesion> sesiones(String donde, int cuantas, int desde) {
+        List<Historial.Sesion> l = new ArrayList<>();
+        SQLiteDatabase d = getReadableDatabase();
+        try (Cursor c = d.rawQuery("SELECT id, inicio, fin, veces, cola, como FROM sesiones " + donde + " ORDER BY id DESC LIMIT " + cuantas + " OFFSET " + desde, null)) {
+            while (c.moveToNext()) {
+                Historial.Sesion s = new Historial.Sesion();
+                s.id = c.getLong(0);
+                s.inicio = c.getLong(1);
+                s.fin = c.getLong(2);
+                s.veces = c.getInt(3);
+                s.cola = c.getInt(4) == 1;
+                s.como = c.getString(5);
+                l.add(s);
+            }
+        }
+        for (Historial.Sesion s : l)
+            try (Cursor c = d.rawQuery("SELECT tipo, COUNT(*) FROM movimientos WHERE sesion=" + s.id + " GROUP BY tipo", null)) {
+                while (c.moveToNext()) if (c.getInt(0) < Historial.TIPOS) s.n[c.getInt(0)] = c.getInt(1);
+            }
+        return l;
+    }
+
+    /** Cuántos movimientos de ese tipo ha habido en cada álbum. */
+    Map<String, Integer> porAlbum(long sesion, int tipo) {
+        Map<String, Integer> m = new java.util.LinkedHashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT album, COUNT(*) FROM movimientos WHERE sesion=" + sesion + " AND tipo=" + tipo
+                + " GROUP BY album ORDER BY 2 DESC", null)) {
+            while (c.moveToNext()) m.put(c.getString(0), c.getInt(1));
+        }
+        return m;
+    }
+
+    List<Historial.Movimiento> movimientos(long sesion, int tipo, int desde, int cuantos) {
+        List<Historial.Movimiento> l = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT album, nombre, porque, cuando, tam FROM movimientos WHERE sesion=" + sesion
+                + " AND tipo=" + tipo + " ORDER BY n LIMIT " + cuantos + " OFFSET " + desde, null)) {
+            while (c.moveToNext()) {
+                Historial.Movimiento m = new Historial.Movimiento();
+                m.tipo = tipo;
+                m.album = c.getString(0);
+                m.nombre = c.getString(1);
+                m.porque = c.getString(2);
+                m.cuando = c.getLong(3);
+                m.tam = c.getLong(4);
+                l.add(m);
+            }
+        }
+        return l;
+    }
+
     /** Otra cuenta: nada de lo apuntado vale. */
     void olvidaCuenta() {
         olvidaTodo();
         getWritableDatabase().delete("cola", null, null);
         getWritableDatabase().delete("papelera", null, null);
+        getWritableDatabase().delete("sesiones", null, null);
+        getWritableDatabase().delete("movimientos", null, null);
     }
 
     void olvidaTodo() {

@@ -35,6 +35,8 @@ final class Sincro {
     static volatile boolean parar;
     static volatile String album = "";
     static volatile int hechas, total;
+    /** La que está en marcha, en el historial. 0 si no hay ninguna. */
+    static volatile long sesion;
 
     private Sincro() {
     }
@@ -95,6 +97,8 @@ final class Sincro {
             OCUPADO.set(false);
             return false;
         }
+        final Memoria mem = Memoria.de(c);
+        String como = "Se ha cortado por un error.";
         try {
             parar = false;
             album = "";
@@ -123,15 +127,35 @@ final class Sincro {
                     total = t;
                 }
             };
-            Memoria mem = Memoria.de(c);
+            try {
+                if (!soloCola || !mem.ordenes().isEmpty()) sesion = mem.empieza(soloCola);
+            } catch (RuntimeException e) {
+                sesion = 0; // Sin sitio para el historial se sincroniza igual.
+            }
+            final long esta = sesion;
+            Historial.Diario diario = new Historial.Diario() {
+                @Override
+                public void apunta(int tipo, String album, String nombre, String porque, long tam) {
+                    try {
+                        if (esta > 0) mem.movimiento(esta, tipo, album, nombre, porque, tam);
+                    } catch (RuntimeException e) {
+                        // El historial es solo para mirar: si no se puede escribir, la foto ya está copiada igual.
+                    }
+                }
+            };
             Movil movil = movil(c);
             String parada;
             try {
-                parada = new Cola(g, movil, mem, mem).procesa(v);
+                Cola q = new Cola(g, movil, mem, mem);
+                q.diario = diario;
+                parada = q.procesa(v);
             } catch (RuntimeException e) {
                 parada = "Error inesperado: " + e;
             }
-            if (soloCola) return parada == null;
+            if (soloCola) {
+                como = parada;
+                return parada == null;
+            }
             Motor.Resultado r;
             if (parada != null) {
                 r = new Motor.Resultado();
@@ -139,7 +163,9 @@ final class Sincro {
             } else try {
                 sigue(d, g, mem);
                 Papelera p = new Papelera(g, mem, mem, d.papelera());
+                p.diario = diario;
                 Motor m = new Motor(g, movil, mem, v);
+                m.diario = diario;
                 m.papelera = p;
                 m.borrados = d.opcion("borrados");
                 m.protegida = d.opcion("ninos");
@@ -178,8 +204,16 @@ final class Sincro {
                 r.parada = "Error inesperado: " + e;
             }
             guarda(d, r);
+            como = r.parada;
+            if (como == null && !r.frenos.isEmpty()) como = "Muchas fotos borradas de golpe. Falta que decidas qué hacer, en Inicio.";
             return r.parada == null;
         } finally {
+            try {
+                if (sesion > 0) mem.termina(sesion, como);
+            } catch (RuntimeException e) {
+                // Saldrá como cortada a medias.
+            }
+            sesion = 0;
             Turno.sale();
             OCUPADO.set(false);
         }
@@ -298,7 +332,6 @@ final class Sincro {
             JSONArray f = new JSONArray();
             for (Motor.Freno x : r.frenos)
                 f.put(new JSONObject().put("album", x.album).put("movil", x.faltanMovil).put("nube", x.faltanNube));
-            if (r.parada == null || !r.cambios.isEmpty()) d.e.edit().putString("cambios", new JSONArray(r.cambios).toString()).apply();
             JSONObject q = new JSONObject(d.e.getString("cuentas", "{}"));
             for (Map.Entry<String, Motor.Cuenta> x : r.cuentas.entrySet()) {
                 Motor.Cuenta y = x.getValue();

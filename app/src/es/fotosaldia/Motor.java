@@ -80,8 +80,6 @@ final class Motor {
         final AtomicInteger subidas = new AtomicInteger(), bajadas = new AtomicInteger();
         int borradasNube, borradasMovil;
         final List<String> problemas = Collections.synchronizedList(new ArrayList<String>());
-        /** Qué fotos ha quitado y por qué, para poder enseñarlo. */
-        final List<String> cambios = new ArrayList<>();
         final List<Freno> frenos = new ArrayList<>();
         /** Álbumes con fotos que están en OneDrive y por los que aún no se ha preguntado. */
         final List<String> nuevos = new ArrayList<>();
@@ -138,6 +136,8 @@ final class Motor {
     boolean protegida = true;
     /** Adónde van las borradas. Sin ella, a la papelera de reciclaje de OneDrive y a la del móvil. */
     Papelera papelera;
+    /** Dónde se apunta cada movimiento, si se quiere. */
+    Historial.Diario diario;
     /** Si lo que se quita en OneDrive sale también de la galería. */
     boolean borrados = true;
     /** Lo que el usuario ha contestado a un freno: álbum en minúsculas y cuántas aceptó borrar; -1, recuperarlas. */
@@ -154,12 +154,13 @@ final class Motor {
         return Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
     }
 
-    private void cambio(String s) {
-        if (res.cambios.size() < 300) res.cambios.add(s);
+    private void anota(int tipo, String nombre, String porque, long tam) {
+        if (diario != null) diario.apunta(tipo, actual, nombre, porque, tam);
     }
 
     private void apunta(String s) {
         if (res.problemas.size() < 50) res.problemas.add(s);
+        anota(Historial.PROBLEMA, s, null, 0);
     }
 
     Resultado sincroniza(String carpeta, Eleccion el) {
@@ -201,7 +202,7 @@ final class Motor {
             for (String a : delMovil) todos.put(clave(a), a);
 
             for (Map.Entry<String, String> e : todos.entrySet()) {
-                String album = e.getValue();
+                String album = actual = e.getValue();
                 if (!el.elegido(album)) {
                     // Ya no se sincroniza: se olvida, para que al volver a elegirlo no se borre nada.
                     // La carpeta que tenía en OneDrive se queda, con el aviso en el nombre.
@@ -216,7 +217,6 @@ final class Motor {
                     continue;
                 }
                 if (!Movil.rutaBuena(album)) continue;
-                actual = album;
                 try {
                     recoge(el.carpeta(album), arbol);
                     album(album, el.carpeta(album), raiz, arbol, !protegida && el.borra(album));
@@ -255,12 +255,16 @@ final class Motor {
         for (Map.Entry<String, Carpeta> e : arbol.entrySet()) if (e.getKey().startsWith(k)) return;
         boolean fotos = false;
         for (Graph.Item i : c.hijos) fotos |= !i.carpeta && Movil.esFoto(i.nombre);
-        if (fotos) renombra(carpeta, carpeta + Nombres.SUELTO, arbol);
+        if (!fotos) return;
+        renombra(carpeta, carpeta + Nombres.SUELTO, arbol);
+        anota(Historial.CARPETA, carpeta + Nombres.SUELTO, "El álbum ya no se sincroniza", 0);
     }
 
     /** Si el álbum se vuelve a sincronizar, su carpeta recupera el nombre. */
     private void recoge(String carpeta, Map<String, Carpeta> arbol) throws IOException {
-        if (arbol.containsKey(clave(carpeta + Nombres.SUELTO))) renombra(carpeta + Nombres.SUELTO, carpeta, arbol);
+        if (!arbol.containsKey(clave(carpeta + Nombres.SUELTO))) return;
+        renombra(carpeta + Nombres.SUELTO, carpeta, arbol);
+        anota(Historial.CARPETA, carpeta, "El álbum se vuelve a sincronizar", 0);
     }
 
     private void renombra(String de, String a, Map<String, Carpeta> arbol) throws IOException {
@@ -400,7 +404,7 @@ final class Motor {
                             }
                             estado.quita(ak, k);
                             res.borradasMovil++;
-                            cambio(que + ": quitada del móvil, porque en OneDrive " + (otra == null ? "se ha borrado" : "se ha cambiado de carpeta"));
+                            anota(Historial.QUITADA, x.nombre, otra == null ? "Se ha borrado en OneDrive" : "En OneDrive se ha cambiado de carpeta", x.tam);
                         }
                     });
                 }
@@ -421,7 +425,7 @@ final class Motor {
                             else papelera.aparta(i, enNube);
                             estado.quita(ak, k);
                             res.borradasNube++;
-                            cambio(que + ": pasada a la papelera de OneDrive, porque ya no estaba en el móvil");
+                            anota(Historial.PAPELERA, i.nombre, "Ya no estaba en el móvil", i.tam);
                         }
                     });
                 }
@@ -486,6 +490,7 @@ final class Motor {
         if (i.hash == null) i.hash = Hash.de(f);
         apuntaFila(ak, k, f.getName(), tam, fecha, i);
         res.subidas.incrementAndGet();
+        anota(Historial.SUBIDA, f.getName(), viejo == null ? null : "Había cambiado en el móvil", tam);
     }
 
     private void baja(String album, String ak, String k, Graph.Item i, File viejo) throws IOException {
@@ -502,6 +507,7 @@ final class Motor {
             apuntaFila(ak, k, f.getName(), f.length(), f.lastModified(), i);
             movil.avisa(f);
             res.bajadas.incrementAndGet();
+            anota(Historial.BAJADA, f.getName(), viejo == null ? null : "Había cambiado en OneDrive", i.tam);
         } finally {
             t.delete();
         }

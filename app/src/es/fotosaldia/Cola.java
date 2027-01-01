@@ -32,6 +32,7 @@ final class Cola {
     private final Motor.Estado estado;
     private final Libreta libreta;
     int hechas;
+    Historial.Diario diario;
 
     Cola(Graph nube, Movil movil, Motor.Estado estado, Libreta libreta) {
         this.nube = nube;
@@ -51,10 +52,14 @@ final class Cola {
                 else deMovil(o);
                 libreta.hecha(o.n);
                 hechas++;
+                if (diario != null) diario.apunta(Historial.MOVIDA, o.album == null ? "" : o.album, o.nombre,
+                        (o.mover || o.album == null ? "Movida" : "Copiada") + (o.ruta == null ? " a otra carpeta" : " a «" + o.ruta + "»"), 0);
             } catch (Fallo f) {
                 if (f.grave) return f.getMessage();
                 if (f.codigo == 429 || f.codigo >= 500) return "OneDrive no responde. Seguirá más tarde.";
-                libreta.falla(o.n, f.codigo == 404 ? "La foto o la carpeta ya no está en OneDrive." : f.getMessage());
+                String e = f.codigo == 404 ? "La foto o la carpeta ya no está en OneDrive." : f.getMessage();
+                libreta.falla(o.n, e);
+                if (diario != null) diario.apunta(Historial.PROBLEMA, o.album == null ? "" : o.album, o.nombre, "No se ha podido mover: " + e, 0);
             } catch (IOException e) {
                 return "No he podido hablar con OneDrive. ¿Hay internet?";
             }
