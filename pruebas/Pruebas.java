@@ -15,7 +15,7 @@ public final class Pruebas {
     static class N { String id, nombre, padre; byte[] b; int v = 1; String fecha = "2024-01-01T00:00:00Z"; }
 
     static class Falso implements HttpHandler {
-        final Map<String, N> n = new ConcurrentHashMap<>();
+        volatile String comp; volatile int niega; final Map<String, N> n = new ConcurrentHashMap<>();
         final Map<String, Object[]> ses = new ConcurrentHashMap<>();
         final AtomicInteger ids = new AtomicInteger(), movidas = new AtomicInteger(), pet = new AtomicInteger();
         final AtomicInteger falla = new AtomicInteger(), corta = new AtomicInteger();
@@ -60,13 +60,23 @@ public final class Pruebas {
             }
             if (!"Bearer bueno".equals(aut)) { r(e, 401, new JSONObject()); return; }
             if (falla.get() > 0 && falla.getAndDecrement() > 0) { e.getResponseHeaders().add("Retry-After", "1"); r(e, 429, new JSONObject()); return; }
+            boolean aj = false;
+            if (p.startsWith("/shares/")) {
+                if (!"redeemSharingLink".equals(e.getRequestHeaders().getFirst("Prefer"))) { r(e, 400, new JSONObject()); return; }
+                String en = new String(Base64.getUrlDecoder().decode(p.substring(10, p.length() - 10)), "UTF-8"); N x = en.startsWith("https://1drv.ms/f/") ? n.get(en.substring(18)) : null;
+                if (x == null || niega == 2) { r(e, 403, new JSONObject()); return; } JSONObject b = j(x); b.getJSONObject("parentReference").put("driveId", "D1"); r(e, 200, b); return;
+            }
+            if (p.startsWith("/drives/D1/")) { p = "/me/drive" + p.substring(10); aj = true; if (niega == 2 || niega == 1 && !m.equals("GET")) { r(e, 403, new JSONObject()); return; } }
+            else if (comp != null && !p.equals("/me/drive")) fugas += m + " " + p + " ";
+            if (p.equals("/me/drive")) { r(e, 200, new JSONObject().put("id", "MIA")); return; }
             p = p.substring("/me/drive".length());
+            if (aj) { String q = p.startsWith("/items/") ? p.substring(7).split("[:/]")[0] : "root"; N z = n.get(q); while (z != null && !z.id.equals(comp)) z = z.padre == null ? null : n.get(z.padre); if (z == null && n.containsKey(q)) { fugas += "fuera " + p + " "; r(e, 403, new JSONObject()); return; } }
             boolean ses1 = p.endsWith("/createUploadSession"); if (ses1) p = p.substring(0, p.length() - 20);
             N x; String nuevo = null, padre = null; boolean hijos = p.endsWith("/children"), cont = p.endsWith("/content");
             if (hijos) p = p.substring(0, p.length() - 9); if (cont) p = p.substring(0, p.length() - 8);
             if (p.equals("/root")) x = n.get("root");
             else if (p.startsWith("/root:/")) x = ruta(p.substring(7, p.length() - 1));
-            else { String q = p.substring(7); int k = q.indexOf(":/"); if (k > 0) { padre = q.substring(0, k); nuevo = q.substring(k + 2, q.length() - 1); x = hijo(padre, nuevo); } else { x = n.get(q); if (x == null && recuerda > 0 && m.equals("GET") && !hijos && !cont) { x = reciclaje.get(q); if (x != null) { JSONObject b = j(x); if (recuerda == 1) b.put("deleted", new JSONObject().put("state", "softdeleted")); r(e, 200, b); return; } } } }
+            else { String q = p.substring(7); int k = q.indexOf(":/"); if (k > 0) { padre = q.substring(0, k); nuevo = q.substring(k + 2, q.length() - 1); for (int b; (b = nuevo.indexOf('/')) > 0; ) { N y = padre == null ? null : hijo(padre, nuevo.substring(0, b)); padre = y == null ? "no" : y.id; nuevo = nuevo.substring(b + 1); } x = hijo(padre, nuevo); } else { x = n.get(q); if (x == null && recuerda > 0 && m.equals("GET") && !hijos && !cont) { x = reciclaje.get(q); if (x != null) { JSONObject b = j(x); if (recuerda == 1) b.put("deleted", new JSONObject().put("state", "softdeleted")); r(e, 200, b); return; } } } }
             String im = e.getRequestHeaders().getFirst("If-Match");
             if (im != null && x != null && !im.equals("e" + x.v)) { r(e, 412, new JSONObject()); return; }
             if (ses1) {
@@ -90,7 +100,7 @@ public final class Pruebas {
                 l.sort(Comparator.comparing(y -> y.id));
                 String q = e.getRequestURI().getQuery(); int d = q.contains("salto=") ? Integer.parseInt(q.replaceAll(".*salto=(\\d+).*", "$1")) : 0;
                 JSONArray a = new JSONArray(); for (int k = d; k < Math.min(l.size(), d + pagina); k++) a.put(j(l.get(k)));
-                JSONObject o = new JSONObject().put("value", a); if (d + pagina < l.size()) o.put("@odata.nextLink", url + "/me/drive/items/" + x.id + "/children?salto=" + (d + pagina));
+                JSONObject o = new JSONObject().put("value", a); if (d + pagina < l.size()) o.put("@odata.nextLink", url + (aj ? "/drives/D1" : "/me/drive") + "/items/" + x.id + "/children?salto=" + (d + pagina));
                 r(e, 200, o); return;
             }
             r(e, 200, j(x));
@@ -239,7 +249,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); historial(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); compartida(); historial(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -311,6 +321,21 @@ public final class Pruebas {
             N a7 = nube("Camera/a7.jpg"); o.oculta = a7.id; r = va(); es(r.borradasMovil, 0, "lista con retraso: no se toca"); o.oculta = null; quieto("retraso " + modo);
         }
         o.recuerda = 0; plano = pap = false;
+    }
+    static Graph gc(String id) { return g().comparte("D1", id); }
+    static Motor.Resultado vc(N s) { Graph g = gc(s.id); g.puedeBorrar = false; Motor m = new Motor(g, new Movil(t.toFile()), st, (a, h, n) -> {}); m.reciente = 0; m.protegida = false; m.respuestas = resp; m.aparte = "Papelera"; m.papelera = new Papelera(g, st, st, "Papelera"); return m.sincroniza("", eleccion()); }
+    static void quietoc(N s, String q) { Motor.Resultado r = vc(s); es(r.parada + "/" + (r.subidas.get() + r.bajadas.get() + r.borradasMovil + r.borradasNube) + r.problemas + r.nuevos, "null/0[][]", q); }
+    static void compartida() throws Exception {
+        nuevo(); plano = true; nom = new Nombres(); N f = o.crea("root", "FOTOS DE MOVILES", null), papa = o.crea(f.id, "MOVIL PAPA", null), cp = o.crea(papa.id, "Camera", null), s = o.crea(f.id, "MOVIL MAMA", null); o.crea(cp.id, "de papa.jpg", by(1, 50)); nuevos = false; mano.add("DCIM/Camera"); mano.add("DCIM/Viaje");
+        es(Graph.enlace("Mira: https://1drv.ms/f/s!Abc-_12?e=x1 gracias"), "https://1drv.ms/f/s!Abc-_12?e=x1", "enlace"); es(Graph.enlace("https://malo.com/https1drv.ms/f/x"), null, "otro sitio"); es(Graph.enlace("http://1drv.ms/f/x"), null, "sin cifrar"); es(Graph.enlace("https://1drv.ms.malo.com/f/x"), null, "parecido");
+        Graph.Item i = g().compartida("https://1drv.ms/f/" + s.id); es(i.id + i.unidad + i.nombre, s.id + "D1MOVIL MAMA", "encontrada"); try { g().compartida("https://1drv.ms/f/nada"); ok(false, "entró"); } catch (Fallo x) { ok(x.getMessage().contains("no deja abrir"), "sin permiso"); }
+        o.comp = s.id; ok(gc(s.id).creaRuta("Papelera") != null && o.hijo(s.id, "Papelera") != null, "papelera dentro"); for (int k = 0; k < 12; k++) { pon("DCIM/Camera/a" + k + ".jpg", k, 100 + k); pon("DCIM/Viaje/v" + k + ".jpg", 30 + k, 6000000 / (k + 1)); }
+        Motor.Resultado r = vc(s); es(r.parada, null, "compartida"); es(r.subidas.get(), 24, "subidas"); N c = o.hijo(s.id, "Camera"); ok(Arrays.equals(o.hijo(c.id, "a3.jpg").b, by(3, 103)), "contenido"); quietoc(s, "compartida 2");
+        Files.delete(t.resolve("DCIM/Camera/a1.jpg")); N a2 = o.hijo(c.id, "a2.jpg"); o.n.remove(a2.id); o.crea(c.id, "nueva.jpg", by(77, 88)); r = vc(s); es(r.borradasNube + "/" + r.borradasMovil + "/" + r.bajadas.get(), "1/1/1", "cambios"); N pa = o.hijo(o.hijo(s.id, "Papelera").id, "Camera"); ok(o.hijo(pa.id, "a1.jpg") != null && o.hijo(pa.id, "a2.jpg") != null, "a la papelera de dentro"); quietoc(s, "la papelera no es un álbum");
+        es(vc(s).nuevos, new ArrayList<>(), "sin álbumes de más"); ok(!t.resolve("DCIM/Papelera").toFile().exists(), "no baja la papelera"); Graph.Item sub = gc(s.id).camino("Papelera/Camera").get(2); es(sub.id, pa.id, "camino"); es(gc(s.id).carpeta("/Papelera/Camera").id, pa.id, "con barra"); es(gc(s.id).creaRuta("/Camera").id, c.id, "recuperar");
+        int antes = o.n.size(); o.niega = 2; r = vc(s); ok(r.parada != null && r.parada.contains("No he tocado nada"), "sin acceso se para: " + r.parada); es(r.borradasMovil, 0, "no quita nada"); ok(t.resolve("DCIM/Camera/a3.jpg").toFile().exists(), "sigue en el móvil"); o.niega = 1; pon("DCIM/Camera/z.jpg", 9, 9); r = vc(s); es(r.subidas.get(), 0, "solo lectura"); ok(r.problemas.toString().contains("Puede editar"), "lo explica " + r.problemas); es(o.n.size(), antes, "intacto"); o.niega = 0; es(vc(s).subidas.get(), 1, "al volver el permiso");
+        N guardada = o.n.remove(s.id); r = vc(s); ok(r.parada != null, "carpeta borrada"); es(r.borradasMovil, 0, "borrada: el móvil no se toca"); o.n.put(s.id, guardada); quietoc(s, "recuperada"); es(o.n.values().stream().filter(x -> cp.id.equals(x.padre)).count(), 1L, "lo de papá, igual"); es(o.borradas.size(), 0, "nada borrado");
+        nom = new Nombres(); es(nom.carpeta("Pictures/Papelera"), "Papelera (álbum)", "álbum que se llama Papelera"); o.comp = null; plano = false; nuevos = true; mano.clear();
     }
     static List<String> ap = new CopyOnWriteArrayList<>(); static Historial.Diario diario = (k, a, n, q, z) -> ap.add(k + "|" + a + "|" + n + "|" + q + "|" + z);
     static String ap() { List<String> l = new ArrayList<>(ap); Collections.sort(l); ap.clear(); return l.toString(); }

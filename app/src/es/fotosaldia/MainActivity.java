@@ -192,9 +192,10 @@ public final class MainActivity extends Activity {
         if (!ver && !Sincro.permiso()) permiso();
         else if (datos.cliente().isEmpty()) cliente();
         else if (!datos.conSesion()) cuenta(null);
+        else if (datos.porConectar()) conecta();
         else if (ver) {
             fotos();
-        } else if (datos.movil().isEmpty() || datos.e.getBoolean("confirmar", false)) nombre();
+        } else if (!datos.compartida() && (datos.movil().isEmpty() || datos.e.getBoolean("confirmar", false))) nombre();
         else if (datos.aMano().isEmpty() && !ninos) albumes();
         else if (datos.aMano().isEmpty()) {
             nueva("eleccion", "Falta elegir los álbumes", "Lo hace un adulto con el código de los padres.");
@@ -279,7 +280,7 @@ public final class MainActivity extends Activity {
             personas();
             return;
         }
-        if (pantalla.equals("ocultos") || pantalla.equals("familia") || pantalla.equals("nombre") && !datos.movil().isEmpty()) {
+        if (pantalla.equals("ocultos") || pantalla.equals("familia") || (pantalla.equals("nombre") || pantalla.equals("compartida")) && !datos.movil().isEmpty()) {
             ajustes();
             return;
         }
@@ -563,7 +564,7 @@ public final class MainActivity extends Activity {
             public String haz() {
                 try {
                     new Acceso(datos).vuelve(u);
-                    JSONObject j = Sincro.nube(datos).unidad();
+                    JSONObject j = Sincro.propia(datos).unidad();
                     String id = j.getString("id");
                     if (!id.equals(datos.e.getString("unidad", id))) {
                         Indice.de(MainActivity.this).olvidaFotos();
@@ -637,12 +638,164 @@ public final class MainActivity extends Activity {
                 });
             }
         }, true);
+        nota("¿Otra persona te ha compartido una carpeta de su OneDrive para este móvil?");
+        paso("Usar una carpeta compartida", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                compartida();
+            }
+        }, false);
         if (!datos.conSesion()) paso("Entrar otra vez", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 cuenta(null);
             }
         }, false);
+    }
+
+    /** Trabajar dentro de una carpeta del OneDrive de otra persona, con la cuenta propia. */
+    private void compartida() {
+        nueva("compartida", "Carpeta compartida", "Las fotos de este móvil van a una carpeta del OneDrive de otra persona. Tú entras con tu cuenta, y la app solo usa esa carpeta.");
+        nota("Pega el enlace que te ha enviado:");
+        final EditText e = Pinta.campo(this, "https://1drv.ms/…");
+        e.setText(datos.enlace());
+        caja.addView(e, Pinta.ancho(this, 8));
+        nota("Hay que volver a entrar en tu cuenta para darle a la app ese permiso. Lo que ya esté en tu OneDrive se queda allí.");
+        paso("Usar esta carpeta", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String t = Graph.enlace(e.getText().toString());
+                if (t == null) {
+                    di("Ese enlace no es de una carpeta de OneDrive");
+                    return;
+                }
+                cambiaSitio(t);
+            }
+        }, true);
+        if (datos.compartida()) paso("Usar mi propio OneDrive", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pregunta("¿Usar tu OneDrive?", "Las fotos ya copiadas se quedan en la carpeta compartida. Hay que volver a entrar en la cuenta.", "Cambiar", new Runnable() {
+                    @Override
+                    public void run() {
+                        cambiaSitio(null);
+                    }
+                });
+            }
+        }, false);
+    }
+
+    /** Todo lo recordado deja de valer: empareja de nuevo, sin borrar nada en ningún sitio. */
+    private void olvidaSitio() {
+        Memoria.de(this).olvidaCuenta();
+        Indice.de(this).olvidaFotos();
+        datos.e.edit().remove("frenos").remove("respuestas").remove("puesta").remove("ordenada").remove("cuentas").remove("nuevos")
+                .remove("nube_nuevos").remove("avisados").remove("parada").remove("problemas").remove("caducada").remove("confirmar").commit();
+        visor = null;
+        Visor.olvida(this);
+    }
+
+    private void cambiaSitio(String enlace) {
+        if (Sincro.enMarcha() || Escaner.enMarcha()) {
+            Sincro.parar = true;
+            Escaner.parar = true;
+            di("Espera a que se pare lo que hay en marcha y pulsa otra vez");
+            return;
+        }
+        datos.enlace(enlace);
+        olvidaSitio();
+        fueraSesion();
+    }
+
+    /** Recién entrado en la cuenta, busca la carpeta del enlace y la enseña antes de usarla. */
+    private void conecta() {
+        nueva("conecta", "Carpeta compartida", "Buscando la carpeta…");
+        final String[] mal = {null};
+        fondo(new Trabajo<List<Graph.Item>>() {
+            @Override
+            public List<Graph.Item> haz() {
+                List<Graph.Item> l = new ArrayList<>();
+                Graph g = Sincro.propia(datos);
+                try {
+                    l.add(g.compartida(datos.enlace()));
+                } catch (Fallo f) {
+                    mal[0] = f.getMessage();
+                    try {
+                        l.addAll(g.compartidas());
+                    } catch (IOException e) {
+                        // Solo era otra manera de encontrarla.
+                    }
+                } catch (IOException e) {
+                    mal[0] = "No he podido hablar con OneDrive. ¿Hay internet?";
+                }
+                return l;
+            }
+
+            @Override
+            public void listo(final List<Graph.Item> l) {
+                nueva("conecta", "Carpeta compartida", mal[0] == null ? "¿Es esta la carpeta para las fotos de este móvil?" : null);
+                if (mal[0] != null) {
+                    aviso(mal[0]);
+                    if (!l.isEmpty()) nota("Estas las tienes añadidas en tu OneDrive. Si es una de ellas, tócala:");
+                }
+                for (final Graph.Item i : l) fila(i.nombre, i.dentro == 0 ? "Está vacía" : i.dentro == 1 ? "1 elemento dentro" : i.dentro + " elementos dentro", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        usa(i);
+                    }
+                });
+                if (mal[0] == null) {
+                    paso("Sí, usar «" + l.get(0).nombre + "»", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            usa(l.get(0));
+                        }
+                    }, true);
+                    nota("Tiene que ser solo de este móvil. Si ya la usa otro, pide una distinta: se mezclarían las fotos.");
+                } else paso("Probar otra vez", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        conecta();
+                    }
+                }, true);
+                paso("Cambiar el enlace", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        conPadres(new Runnable() {
+                            @Override
+                            public void run() {
+                                compartida();
+                            }
+                        });
+                    }
+                }, false);
+                paso("Entrar con otra cuenta", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        fueraSesion();
+                    }
+                }, false);
+            }
+        });
+    }
+
+    private void usa(final Graph.Item i) {
+        di("Comprobando que se puede guardar en ella…");
+        fondo(new Trabajo<Void>() {
+            @Override
+            public Void haz() throws Exception {
+                // Crear la papelera, que hace falta siempre, dice si de verdad se puede escribir.
+                if (!datos.opcion("soloVer")) Sincro.propia(datos).comparte(i.unidad, i.id).creaRuta("Papelera");
+                return null;
+            }
+
+            @Override
+            public void listo(Void v) {
+                olvidaSitio();
+                datos.conecta(i);
+                decide();
+            }
+        });
     }
 
     private void ponNombre(String mo, String ba) {
@@ -883,7 +1036,7 @@ public final class MainActivity extends Activity {
         if (!marcha && ultima > 0) c.addView(Pinta.texto(this, "Última vez: " + DateUtils.getRelativeTimeSpanString(ultima,
                 System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + "\n" + datos.e.getString("resumen", ""),
                 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
-        c.addView(Pinta.texto(this, "Cuenta: " + datos.e.getString("nombre", "") + "\nCarpeta: " + datos.carpeta() + "\nFotos iguales en los dos sitios: "
+        c.addView(Pinta.texto(this, "Cuenta: " + datos.e.getString("nombre", "") + "\nCarpeta: " + datos.sitio() + "\nFotos iguales en los dos sitios: "
                 + Memoria.de(this).cuantas() + "\nVersión " + Actualizador.instalada(this), 15, Pinta.SUAVE, false), Pinta.ancho(this, 6));
 
         final boolean ninos = datos.opcion("ninos");
@@ -1553,11 +1706,12 @@ public final class MainActivity extends Activity {
         }, false);
         }
         apartado("Cuenta y versión");
-        nota("Cuenta: " + datos.e.getString("nombre", "") + (ver ? "" : "\nCarpeta: OneDrive/" + datos.carpeta()));
-        if (!ver) paso("Cambiar el nombre o la carpeta", new View.OnClickListener() {
+        nota("Cuenta: " + datos.e.getString("nombre", "") + (ver ? "" : "\nCarpeta: " + datos.sitio()));
+        if (!ver) paso(datos.compartida() ? "Cambiar la carpeta compartida" : "Cambiar el nombre o la carpeta", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                nombre();
+                if (datos.compartida()) compartida();
+                else nombre();
             }
         }, false);
         paso("Cerrar la sesión", new View.OnClickListener() {
@@ -1605,7 +1759,10 @@ public final class MainActivity extends Activity {
         nota("Nombre del móvil:");
         final EditText n = Pinta.campo(this, "Por ejemplo: Móvil de Ana");
         caja.addView(n, Pinta.ancho(this, 8));
-        nota("Carpeta de su OneDrive donde irán sus fotos:");
+        nota("Si sus fotos van a una carpeta de tu OneDrive: crea allí la carpeta, compártela con el correo de su cuenta con «Puede editar» y pega aquí el enlace. Solo podrá entrar en esa carpeta. Lo de abajo no hace falta entonces.");
+        final EditText en = Pinta.campo(this, "https://1drv.ms/…");
+        caja.addView(en, Pinta.ancho(this, 8));
+        nota("Si van a su propio OneDrive, deja el enlace vacío. Carpeta de su OneDrive donde irán sus fotos:");
         final EditText b = Pinta.campo(this, "Fotos de móviles");
         b.setText(datos.base());
         caja.addView(b, Pinta.ancho(this, 8));
@@ -1637,6 +1794,11 @@ public final class MainActivity extends Activity {
             public void onClick(View v) {
                 final String mo = n.getText().toString().trim(), ba = b.getText().toString().trim(), ve = ver.getText().toString().trim(),
                         co = c.getText().toString();
+                final String pegado = en.getText().toString().trim(), enlace = Graph.enlace(pegado);
+                if (!pegado.isEmpty() && enlace == null) {
+                    di("Ese enlace no es de una carpeta de OneDrive");
+                    return;
+                }
                 final boolean ninos = s[0].isChecked(), solo = ninos && s[1].isChecked();
                 if (!Datos.nombreBueno(mo) || !Datos.baseBuena(ba) || !ve.isEmpty() && !Datos.baseBuena(ve)) {
                     di("Revisa los nombres: falta alguno o lleva signos que no valen");
@@ -1649,7 +1811,7 @@ public final class MainActivity extends Activity {
                 fondo(new Trabajo<String>() {
                     @Override
                     public String haz() throws Exception {
-                        return datos.paraFamilia(mo, ba, red[0], ve, ninos, solo, ninos ? co : null);
+                        return datos.paraFamilia(mo, ba, red[0], ve, ninos, solo, ninos ? co : null, enlace);
                     }
 
                     @Override
@@ -1791,7 +1953,7 @@ public final class MainActivity extends Activity {
         try {
             JSONObject j = new JSONObject(t);
             boolean n = j.optBoolean("ninos"), v = j.optBoolean("soloVer");
-            m = "Móvil: " + j.getString("movil") + (v ? "" : "\nCarpeta en OneDrive: " + j.getString("base"))
+            m = "Móvil: " + j.getString("movil") + (j.has("enlace") ? "\nCarpeta: una que te han compartido" : v ? "" : "\nCarpeta en OneDrive: " + j.getString("base"))
                     + "\nModo: " + (v ? "solo ver fotos" : n ? "niños" : "completo")
                     + "\n\nSustituye la configuración de ahora. Ábrelo solo si te lo ha enviado alguien de tu familia.";
         } catch (JSONException e) {
@@ -1830,6 +1992,7 @@ public final class MainActivity extends Activity {
                 Escaner.parar = true;
                 for (int i = 0; i < 100 && Escaner.enMarcha(); i++) Thread.sleep(200);
                 datos.importa(limpio);
+                if (confirmar && !datos.enlace().isEmpty()) datos.enlace(datos.enlace()); // La copia puede ser de otro móvil: se confirma la carpeta.
                 JSONObject gente = clave == null ? null : new JSONObject(limpio).optJSONObject("personas");
                 if (gente != null) Indice.de(MainActivity.this).importa(gente);
                 Memoria.de(MainActivity.this).olvidaTodo(); // Empareja de nuevo sin borrar ni repetir nada.

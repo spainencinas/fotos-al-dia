@@ -136,6 +136,8 @@ final class Motor {
     boolean protegida = true;
     /** Adónde van las borradas. Sin ella, a la papelera de reciclaje de OneDrive y a la del móvil. */
     Papelera papelera;
+    /** Carpeta de la raíz que no es un álbum: la papelera, si está dentro. */
+    String aparte;
     /** Dónde se apunta cada movimiento, si se quiere. */
     Historial.Diario diario;
     /** Si lo que se quita en OneDrive sale también de la galería. */
@@ -239,7 +241,7 @@ final class Motor {
         c.ruta = ruta;
         c.item = i;
         c.hijos = new ArrayList<>();
-        for (Graph.Item h : nube.hijos(i.id)) if (h.unidad == null) c.hijos.add(h);
+        for (Graph.Item h : nube.hijos(i.id)) if (h.unidad == null && !(ruta.isEmpty() && h.carpeta && h.nombre.equalsIgnoreCase(aparte))) c.hijos.add(h);
         arbol.put(clave(ruta), c);
         if (hondo < 9) for (Graph.Item h : c.hijos) {
             if (h.carpeta) recorre(h, ruta.isEmpty() ? h.nombre : ruta + "/" + h.nombre, arbol, hondo + 1);

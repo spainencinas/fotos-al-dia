@@ -28,6 +28,7 @@ final class Acceso implements Graph.Llave {
 
     /** Solo ver: permiso de lectura, y Microsoft rechaza cualquier cambio. El modo niños lee también lo compartido. */
     private String permisos() {
+        if (datos.compartida()) return "Files.ReadWrite.All offline_access"; // Lo de otra persona solo se alcanza con «All».
         return (datos.opcion("soloVer") ? "Files.Read Files.Read.All" : datos.opcion("ninos") ? "Files.ReadWrite Files.Read.All"
                 : "Files.ReadWrite") + " offline_access";
     }

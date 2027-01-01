@@ -88,7 +88,7 @@ public final class Compartir extends ContentProvider {
                 String error = null;
                 String tipo = null;
                 try {
-                    Graph g = new Graph(Graph.BASE, new Acceso(datos), new Graph.Control() {
+                    Graph g = Sincro.nube(datos, new Graph.Control() {
                         @Override
                         public boolean seguir() {
                             return !para[0];

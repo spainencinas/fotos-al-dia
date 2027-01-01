@@ -75,7 +75,7 @@ final class Escaner {
                     return vale && !parar;
                 }
             };
-            new Escaner(c, new Graph(Graph.BASE, new Acceso(d), k), k, d).todo(d);
+            new Escaner(c, Sincro.nube(d, k), k, d).todo(d);
         } catch (IOException e) {
             error = e instanceof Fallo ? e.getMessage() : e.getMessage() != null && e.getMessage().startsWith("Este móvil") ? e.getMessage()
                     : "No he podido hablar con OneDrive. Seguirá más tarde.";
@@ -94,7 +94,7 @@ final class Escaner {
         this.c = c;
         this.g = g;
         indice = Indice.de(c);
-        papelera = (d.base() + "/Papelera").toLowerCase(Locale.ROOT);
+        papelera = ((d.compartida() ? "" : d.base()) + "/Papelera").toLowerCase(Locale.ROOT);
         caras = Caras.de(c);
     }
 
@@ -103,7 +103,7 @@ final class Escaner {
             boolean alguna = false;
             // Primero la de este móvil, que es pequeña y tiene lo último; después, el archivo.
             for (String r : new String[]{d.carpeta(), d.archivo()}) {
-                if (r.isEmpty()) continue;
+                if (r.isEmpty() && !(d.compartida() && !alguna)) continue;
                 Graph.Item i = g.carpeta(r);
                 if (i == null) {
                     if (r.equals(d.archivo())) throw new Fallo(0, false, "No encuentro la carpeta «" + r + "» en OneDrive.");

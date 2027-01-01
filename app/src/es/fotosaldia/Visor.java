@@ -753,13 +753,13 @@ final class Visor {
         }
         if (!fotos.isEmpty()) pie.addView(Pinta.texto(a, "Mantén pulsada una foto para seleccionarla.", 14, Pinta.SUAVE, false), Pinta.ancho(a, 6));
         if (fuente != null) {
-            if (creado > 0 && !fotos.isEmpty()) {
-                boton("Guardar como álbum en OneDrive", true, new View.OnClickListener() {
+            if (creado > 0 && !fotos.isEmpty() && !datos.compartida()) boton("Guardar como álbum en OneDrive", true, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         guardaAlbum();
                     }
                 });
+            if (creado > 0 && !fotos.isEmpty()) {
                 boton("Eliminar este álbum de la app", false, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {

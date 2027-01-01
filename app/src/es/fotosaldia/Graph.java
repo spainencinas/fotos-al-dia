@@ -53,6 +53,7 @@ class Graph {
         String sig;
     }
 
+    private static final String SIN_ACCESO = "No puedo entrar en la carpeta compartida. No he tocado nada. Pide que te la vuelvan a compartir, con «Puede editar».";
     static final String BASE = "https://graph.microsoft.com/v1.0";
     static final int TROZO = 320 * 1024 * 16; // 5 MiB: tiene que ser múltiplo de 320 KiB.
     private static final String CAMPOS = "?$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,fileSystemInfo";
@@ -63,11 +64,58 @@ class Graph {
     long espera = 1000;
     /** Siempre falso en la app: solo se puede borrar lo caducado de la papelera (borraCaducada). Lo cambian las pruebas. */
     boolean puedeBorrar;
+    /** El OneDrive en el que se trabaja: el propio o, con una carpeta compartida, el de quien la comparte. */
+    private String yo = "/me/drive";
+    /** Identificador de la carpeta compartida, que hace de raíz: no se sale de ella. Null si se usa el OneDrive propio. */
+    private String raiz;
 
     Graph(String base, Llave llave, Control control) {
         this.base = base;
         this.llave = llave;
         this.control = control;
+    }
+
+    // --- Carpeta compartida ---
+
+    Graph comparte(String unidad, String id) {
+        yo = "/drives/" + unidad;
+        raiz = id;
+        return this;
+    }
+
+    /** El primer enlace de OneDrive que haya en ese texto, o null. */
+    static String enlace(String t) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https://(1drv\\.ms|onedrive\\.live\\.com)/[^\\s<>\"']{3,1000}",
+                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(t);
+        return m.find() ? m.group() : null;
+    }
+
+    /** La carpeta a la que lleva un enlace, aceptándolo en esta cuenta. */
+    Item compartida(String enlace) throws IOException {
+        String t;
+        try {
+            t = "u!" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(enlace.getBytes("UTF-8"));
+            JSONObject j = pide("GET", "/shares/" + t + "/driveItem", null, null);
+            Item i = item(j);
+            if (!i.carpeta) throw new Fallo(0, false, "Ese enlace no es de una carpeta.");
+            JSONObject p = j.optJSONObject("parentReference");
+            if (i.unidad == null && p != null) i.unidad = p.isNull("driveId") ? null : p.optString("driveId", null);
+            if (i.unidad == null || i.unidad.isEmpty() || i.id.isEmpty()) throw new Fallo(0, false, "OneDrive no dice dónde está esa carpeta.");
+            if (i.unidad.equalsIgnoreCase(unidad().optString("id")))
+                throw new Fallo(0, false, "Esa carpeta es de esta misma cuenta. En este móvil hay que entrar con la cuenta de la persona a la que se la has compartido.");
+            return i;
+        } catch (Fallo f) {
+            if (f.codigo == 400 || f.codigo == 401 || f.codigo == 403 || f.codigo == 404 || f.codigo == 410) throw new Fallo(f.codigo, false,
+                    "Microsoft no deja abrir esa carpeta con esta cuenta. Comprueba que se ha compartido con el correo de esta cuenta y que el enlace está entero.");
+            throw f;
+        }
+    }
+
+    /** Las carpetas de otras personas que se han añadido a «Mis archivos». */
+    List<Item> compartidas() throws IOException {
+        List<Item> l = new ArrayList<>();
+        for (Item i : hijos("root")) if (i.carpeta && i.unidad != null) l.add(i);
+        return l;
     }
 
     // --- Consultas ---
@@ -84,10 +132,17 @@ class Graph {
     /** Carpeta por su ruta desde la raíz de OneDrive, o null si no existe. */
     Item carpeta(String ruta) throws IOException {
         try {
-            Item i = item(pide("GET", (ruta.isEmpty() ? "/me/drive/root" : "/me/drive/root:/" + codifica(ruta) + ":")
+            String r = codifica(ruta);
+            if (raiz != null && r.isEmpty()) {
+                Item i = item(pide("GET", yo + "/items/" + raiz, null, null)); // Entera, para saber si está borrada.
+                if (!i.carpeta || i.borrado) throw new Fallo(0, true, SIN_ACCESO);
+                return i;
+            }
+            Item i = item(pide("GET", (raiz != null ? yo + "/items/" + raiz + ":/" + r + ":" : r.isEmpty() ? yo + "/root" : yo + "/root:/" + r + ":")
                     + CAMPOS, null, null));
             return i.carpeta ? i : null;
         } catch (Fallo f) {
+            if (raiz != null && codifica(ruta).isEmpty() && (f.codigo == 403 || f.codigo == 404)) throw new Fallo(f.codigo, true, SIN_ACCESO);
             if (f.codigo == 404) return null;
             throw f;
         }
@@ -95,7 +150,7 @@ class Graph {
 
     List<Item> hijos(String id) throws IOException {
         List<Item> l = new ArrayList<>();
-        String sig = "/me/drive/items/" + id + "/children" + CAMPOS + "&$top=200";
+        String sig = yo + "/items/" + id + "/children" + CAMPOS + "&$top=200";
         while (sig != null) {
             JSONObject j = pide("GET", sig, null, null);
             JSONArray a = j.optJSONArray("value");
@@ -121,8 +176,8 @@ class Graph {
         return p;
     }
 
-    private static String lugar(Item i) {
-        return i.unidad == null ? "/me/drive/items/" + i.id : "/drives/" + i.unidad + "/items/" + i.id;
+    private String lugar(Item i) {
+        return i.unidad == null ? yo + "/items/" + i.id : "/drives/" + i.unidad + "/items/" + i.id;
     }
 
     /** Cada carpeta desde la raíz hasta esa ruta, entrando también en las compartidas. Null si no existe. */
@@ -147,7 +202,7 @@ class Graph {
     /** El archivo por su identificador, o null si ya no está. */
     Item ficha(String id) throws IOException {
         try {
-            return item(pide("GET", "/me/drive/items/" + id + CAMPOS, null, null));
+            return item(pide("GET", yo + "/items/" + id + CAMPOS, null, null));
         } catch (Fallo f) {
             if (f.codigo == 404) return null;
             throw f;
@@ -167,7 +222,7 @@ class Graph {
 
     Item hijo(String padre, String nombre) throws IOException {
         try {
-            return item(pide("GET", "/me/drive/items/" + padre + ":/" + codifica(nombre) + ":" + CAMPOS, null, null));
+            return item(pide("GET", yo + "/items/" + padre + ":/" + codifica(nombre) + ":" + CAMPOS, null, null));
         } catch (Fallo f) {
             if (f.codigo == 404) return null;
             throw f;
@@ -179,7 +234,7 @@ class Graph {
         try {
             JSONObject c = new JSONObject().put("parentReference", new JSONObject().put("id", destino));
             if (nombre != null) c.put("name", nombre);
-            pide("PATCH", "/me/drive/items/" + id, c, null);
+            pide("PATCH", yo + "/items/" + id, c, null);
         } catch (JSONException e) {
             throw new IOException(e);
         }
@@ -301,7 +356,7 @@ class Graph {
         try {
             JSONObject c = new JSONObject().put("name", nombre).put("folder", new JSONObject())
                     .put("@microsoft.graph.conflictBehavior", "fail");
-            return item(pide("POST", "/me/drive/items/" + padre + "/children", c, null));
+            return item(pide("POST", yo + "/items/" + padre + "/children", c, null));
         } catch (JSONException e) {
             throw new IOException(e);
         } catch (Fallo f) {
@@ -318,14 +373,14 @@ class Graph {
     boolean borraCaducada(Item i, String carpeta) throws IOException {
         Item ya = ficha(i.id);
         if (ya == null || ya.carpeta || !carpeta.equals(ya.padre)) return false;
-        pide("DELETE", "/me/drive/items/" + i.id, null, ya.etag);
+        pide("DELETE", yo + "/items/" + i.id, null, ya.etag);
         return true;
     }
 
     /** Quita una carpeta solo si no tiene nada dentro: lo vuelve a mirar justo antes. */
     boolean quitaVacia(Item d) throws IOException {
         if (!d.carpeta || d.unidad != null || !hijos(d.id).isEmpty()) return false;
-        pide("DELETE", "/me/drive/items/" + d.id, null, null);
+        pide("DELETE", yo + "/items/" + d.id, null, null);
         return true;
     }
 
@@ -333,7 +388,7 @@ class Graph {
     void borra(Item i) throws IOException {
         if (!puedeBorrar) throw new Fallo(0, false, "OneDrive está protegido: no se borra nada.");
         try {
-            pide("DELETE", "/me/drive/items/" + i.id, null, i.etag);
+            pide("DELETE", yo + "/items/" + i.id, null, i.etag);
         } catch (Fallo f) {
             if (f.codigo != 404) throw f;
         }
@@ -357,8 +412,8 @@ class Graph {
                 JSONObject ficha = new JSONObject()
                         .put("@microsoft.graph.conflictBehavior", viejo == null ? "fail" : "replace")
                         .put("fileSystemInfo", new JSONObject().put("lastModifiedDateTime", fecha(fecha)));
-                String donde = viejo == null ? "/me/drive/items/" + padre + ":/" + codifica(nombre) + ":"
-                        : "/me/drive/items/" + viejo.id;
+                String donde = viejo == null ? yo + "/items/" + padre + ":/" + codifica(nombre) + ":"
+                        : yo + "/items/" + viejo.id;
                 url = pide("POST", donde + "/createUploadSession", new JSONObject().put("item", ficha),
                         viejo == null ? null : viejo.etag).getString("uploadUrl");
             } catch (JSONException e) {
@@ -524,6 +579,7 @@ class Graph {
                 metodo(c, metodo);
                 c.setRequestProperty("Authorization", "Bearer " + permiso);
                 c.setRequestProperty("Accept", "application/json");
+                if (donde.startsWith("/shares/")) c.setRequestProperty("Prefer", "redeemSharingLink");
                 if (siIgual != null) c.setRequestProperty("If-Match", siIgual);
                 if (cuerpo != null) {
                     byte[] b = cuerpo.toString().getBytes("UTF-8");
@@ -541,6 +597,7 @@ class Graph {
                     continue;
                 }
                 boolean pasajero = f.codigo == 429 || f.codigo >= 500 && f.codigo != 507 && f.codigo != 501;
+                if (f.codigo == 403 && raiz != null) throw new Fallo(403, false, "La carpeta compartida no deja hacer cambios. Tiene que estar compartida con «Puede editar».");
                 if (f.grave || !pasajero || v >= 4) throw f;
                 String s = c == null ? null : c.getHeaderField("Retry-After");
                 if (s != null && s.matches("\\d{1,3}")) pausa = Math.max(pausa, Long.parseLong(s) * espera);
@@ -574,7 +631,7 @@ class Graph {
             t = s.toString("UTF-8");
         }
         if (r >= 400) {
-            if (r == 507) throw new Fallo(r, true, "Tu OneDrive está lleno.");
+            if (r == 507) throw new Fallo(r, true, "El OneDrive donde se guardan las fotos está lleno.");
             throw new Fallo(r, false, "OneDrive ha contestado con el error " + r + ".");
         }
         try {

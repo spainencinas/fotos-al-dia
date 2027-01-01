@@ -62,7 +62,7 @@ final class Nombres {
         if (c != null) return c;
         String[] p = album.split("/");
         String n = p[p.length - 1];
-        c = n;
+        c = n.equalsIgnoreCase("Papelera") ? n + " (álbum)" : n;
         if (deCarpeta(c) != null && p.length > 1) c = n + " (" + p[p.length - 2] + ")";
         String b = c;
         for (int i = 2; deCarpeta(c) != null; i++) c = b + " " + i;

@@ -67,11 +67,61 @@ final class Datos implements Motor.Eleccion {
 
     /** Carpeta de este móvil en OneDrive, o vacío si aún no tiene nombre. */
     String carpeta() {
-        return movil().isEmpty() ? "" : base() + "/" + movil();
+        return compartida() || movil().isEmpty() ? "" : base() + "/" + movil();
+    }
+
+    // --- Carpeta que ha compartido otra persona ---
+
+    /** Con una carpeta compartida, todo pasa dentro de ella: es la carpeta de este móvil y la raíz de lo que ve la app. */
+    boolean compartida() {
+        return p.contains("cId") || p.contains("enlace");
+    }
+
+    /** Hay un enlace, pero aún no se ha entrado en la carpeta. */
+    boolean porConectar() {
+        return compartida() && !p.contains("cId");
+    }
+
+    /** Ya se sabe dónde van las fotos de este móvil. */
+    boolean conCarpeta() {
+        return compartida() ? !porConectar() : !movil().isEmpty();
+    }
+
+    String enlace() {
+        return p.getString("enlace", "");
+    }
+
+    String unidadCompartida() {
+        return p.getString("cUnidad", "");
+    }
+
+    String idCompartida() {
+        return p.getString("cId", "");
+    }
+
+    /** Con null, se vuelve al OneDrive propio. */
+    void enlace(String s) {
+        SharedPreferences.Editor x = p.edit().remove("cUnidad").remove("cId").remove("cNombre").remove("archivo");
+        if (s == null) x.remove("enlace").remove("movil");
+        else x.putString("enlace", s);
+        x.commit();
+    }
+
+    void conecta(Graph.Item i) {
+        p.edit().putString("cUnidad", i.unidad).putString("cId", i.id).putString("cNombre", i.nombre).putString("movil", i.nombre).remove("archivo").commit();
+    }
+
+    /** Para enseñarla. */
+    String sitio() {
+        return porConectar() ? "compartida, sin conectar" : compartida() ? "«" + p.getString("cNombre", "") + "», compartida contigo" : "OneDrive/" + carpeta();
+    }
+
+    private static boolean idBueno(String s) {
+        return s.matches("[A-Za-z0-9!_.-]{1,200}");
     }
 
     String papelera() {
-        return base() + "/Papelera/" + movil();
+        return compartida() ? "Papelera" : base() + "/Papelera/" + movil();
     }
 
     /** Carpeta de OneDrive por la que empieza el visor. */
@@ -221,6 +271,7 @@ final class Datos implements Motor.Eleccion {
                     .put("movil", movil()).put("red", red()).put("archivo", archivo()).put("codigo", p.getString("codigo", ""))
                     .put("si", new JSONArray(lista("si"))).put("no", new JSONArray(lista("no"))).put("ocultos", new JSONArray(lista("ocultos")));
             for (String o : OPCIONES) j.put(o, opcion(o));
+            for (String o : new String[]{"enlace", "cUnidad", "cId", "cNombre"}) if (p.contains(o)) j.put(o, p.getString(o, ""));
             j.put("nombres", new JSONObject(p.getString("nombres", "{}")));
             return j.toString();
         } catch (JSONException x) {
@@ -231,11 +282,12 @@ final class Datos implements Motor.Eleccion {
     static final String FAMILIA = "FOTOSALDIA-MOVIL1\n";
 
     /** Archivo para el móvil de otra persona. No lleva la sesión, ni álbumes, ni fotos. */
-    String paraFamilia(String movil, String base, String red, String ver, boolean ninos, boolean soloVer, String codigo) throws IOException {
+    String paraFamilia(String movil, String base, String red, String ver, boolean ninos, boolean soloVer, String codigo, String enlace) throws IOException {
         try {
             JSONObject j = new JSONObject().put("version", 2).put("cliente", cliente()).put("base", base).put("movil", movil)
                     .put("red", red).put("archivo", ver).put("ninos", ninos).put("soloVer", soloVer).put("huella", !ninos)
                     .put("codigo", codigo == null ? "" : huellaCodigo(codigo)).put("si", new JSONArray()).put("no", new JSONArray());
+            if (enlace != null) j.put("enlace", enlace).put("archivo", "");
             return FAMILIA + j;
         } catch (JSONException x) {
             throw new IOException(x);
@@ -251,6 +303,10 @@ final class Datos implements Motor.Eleccion {
                 throw new IOException("El archivo no es válido.");
             SharedPreferences.Editor x = p.edit().clear().putString("cliente", cl).putString("base", ba).putString("movil", mo)
                     .putString("red", re).putString("archivo", j.optString("archivo")).putString("codigo", j.optString("codigo"));
+            String en = j.optString("enlace"), cu = j.optString("cUnidad"), ci = j.optString("cId");
+            if (!en.isEmpty() && !en.equals(Graph.enlace(en))) throw new IOException("El enlace de la carpeta no es de OneDrive.");
+            if (!en.isEmpty()) x.putString("enlace", en);
+            if (idBueno(cu) && idBueno(ci)) x.putString("cUnidad", cu).putString("cId", ci).putString("cNombre", j.optString("cNombre"));
             for (String l : new String[]{"si", "no", "ocultos"}) {
                 Set<String> s = new HashSet<>();
                 JSONArray a = j.optJSONArray(l);

@@ -50,7 +50,7 @@ final class Sincro {
     }
 
     static boolean listo(Datos d) {
-        return permiso() && !d.opcion("soloVer") && d.conSesion() && !d.carpeta().isEmpty() && !d.aMano().isEmpty();
+        return permiso() && !d.opcion("soloVer") && d.conSesion() && d.conCarpeta() && !d.aMano().isEmpty();
     }
 
     static Movil movil(Context c) {
@@ -69,6 +69,22 @@ final class Sincro {
     }
 
     static Graph nube(Datos d) {
+        return nube(d, new Graph.Control() {
+            @Override
+            public boolean seguir() {
+                return true;
+            }
+        });
+    }
+
+    /** Ya dentro de la carpeta compartida, si este móvil usa una. */
+    static Graph nube(Datos d, Graph.Control c) {
+        Graph g = new Graph(Graph.BASE, new Acceso(d), c);
+        return d.compartida() ? g.comparte(d.unidadCompartida(), d.idCompartida()) : g;
+    }
+
+    /** El OneDrive de la cuenta con la que se ha entrado, haya o no carpeta compartida. */
+    static Graph propia(Datos d) {
         return new Graph(Graph.BASE, new Acceso(d), new Graph.Control() {
             @Override
             public boolean seguir() {
@@ -91,7 +107,7 @@ final class Sincro {
     /** Hace una sincronización entera, o solo los cambios de carpeta, en este hilo. Falso si queda algo por hacer. */
     static boolean haz(final Context c, final boolean cualquierRed, boolean soloCola) {
         final Datos d = new Datos(c);
-        if (!permiso() || d.opcion("soloVer") || !d.conSesion() || d.carpeta().isEmpty() || !soloCola && !listo(d) && !porSoltar(c, d)) return true;
+        if (!permiso() || d.opcion("soloVer") || !d.conSesion() || !d.conCarpeta() || !soloCola && !listo(d) && !porSoltar(c, d)) return true;
         if (!OCUPADO.compareAndSet(false, true)) return false;
         if (!Turno.entra(android.os.SystemClock.elapsedRealtime())) { // Se está actualizando la app.
             OCUPADO.set(false);
@@ -104,7 +120,7 @@ final class Sincro {
             album = "";
             hechas = total = 0;
             final String red = d.red();
-            Graph g = new Graph(Graph.BASE, new Acceso(d), new Graph.Control() {
+            Graph g = nube(d, new Graph.Control() {
                 private long mirado;
                 private boolean vale = true;
 
@@ -161,16 +177,17 @@ final class Sincro {
                 r = new Motor.Resultado();
                 r.parada = parada;
             } else try {
-                sigue(d, g, mem);
+                if (!d.compartida()) sigue(d, g, mem);
                 Papelera p = new Papelera(g, mem, mem, d.papelera());
                 p.diario = diario;
                 Motor m = new Motor(g, movil, mem, v);
                 m.diario = diario;
                 m.papelera = p;
+                if (d.compartida()) m.aparte = d.papelera();
                 m.borrados = d.opcion("borrados");
                 m.protegida = d.opcion("ninos");
                 m.respuestas = respuestas(d);
-                ordena(d, g, movil, mem, v);
+                if (!d.compartida()) ordena(d, g, movil, mem, v);
                 try {
                     r = m.sincroniza(d.carpeta(), d);
                 } finally {
@@ -440,7 +457,7 @@ final class Sincro {
 
     /** Se han quitado todos los álbumes y falta marcar sus carpetas en OneDrive. */
     private static boolean porSoltar(Context c, Datos d) {
-        return permiso() && !d.opcion("soloVer") && d.conSesion() && !d.carpeta().isEmpty() && d.aMano().isEmpty()
+        return permiso() && !d.opcion("soloVer") && d.conSesion() && d.conCarpeta() && d.aMano().isEmpty()
                 && !Memoria.de(c).albumes().isEmpty();
     }
 
