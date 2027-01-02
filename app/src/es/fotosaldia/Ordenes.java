@@ -34,6 +34,9 @@ final class Ordenes {
             + "pon(?:les?|erles?)? (?:de |el |como )?nombre|con (?:el |de )?nombre(?: de)?|de nombre|el nombre|nombre|titula(?:las?|das?)|renombra(?:las?)?(?: como| a)?)\\b\\s*:?\\s*");
     private static final Pattern SITIO = Pattern.compile("\\b(?:guard|muev|mov|llev|met|pon|pas|archiv|copi|envi|mand|deja|organiz)[a-z]*\\b"
             + "(?:\\s+(?:las|los|la|el|lo|estas?|estos?|fotos?|imagen(?:es)?|videos?|todo|todas|todos))*\\s+(?:en|a|al|para|dentro de|por|segun)\\s+"
+            // El dictado se come a veces el «en»: «guardar estas diciembre de 2026».
+            + "|\\b(?:guard|muev|mov|llev|met|pon|pas|archiv|copi|envi|mand|deja|organiz)[a-z]*\\b(?:\\s+(?:las|los|la|el|lo|estas?|estos?|fotos?|imagen(?:es)?|videos?|todo|todas|todos))*"
+            + "\\s+(?=(?:mes de |ano )?(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre|(?:19|20)\\d\\d)\\b)"
             + "|^(?:en|a|al)\\s+|\\ben la carpeta\\s+|\\bcarpeta\\s+");
     private static final Pattern ADORNO = Pattern.compile("^(?:(?:la|el|una|un)\\s+)?(?:(?:carpeta|album|sitio)\\s+)?(?:nueva\\s+)?(?:(?:de|llamad[ao])\\s+)?");
     private static final Pattern ANO = Pattern.compile("^(?:(?:de|del|en)\\s+)?(?:ano\\s+)?((?:19|20)\\d\\d)\\b[\\s,]*");
@@ -120,6 +123,34 @@ final class Ordenes {
             t = limpio(t);
             if (!t.isEmpty() && !t.equals("DE") && !t.equals("Y")) o.resto.add(t);
         }
+    }
+
+    /** De lo que el dictado cree haber oído, lo que más se parece a lo que él suele decir. Con empate, lo primero. */
+    static int mejor(List<String> oido, java.util.Set<String> conocidas, java.util.Set<String> anos) {
+        int m = 0, mas = Integer.MIN_VALUE;
+        for (int i = 0; i < oido.size(); i++) {
+            int n = 0;
+            for (String p : llano(oido.get(i)).split("[^a-z0-9]+")) if (p.length() > 2 && conocidas.contains(p)) n += 2;
+            Orden o = entiende(oido.get(i));
+            if (o.ano != null) n += anos.contains(o.ano) ? 3 : -3;
+            if (n > mas) {
+                mas = n;
+                m = i;
+            }
+        }
+        return m;
+    }
+
+    static String ano(long t) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(t);
+        return Integer.toString(c.get(Calendar.YEAR));
+    }
+
+    /** Se ha dicho un año y era otro. */
+    static void cambiaAno(Orden o, String ano) {
+        if (o.ano != null) o.entero = o.entero.replace(o.ano, ano);
+        o.ano = ano;
     }
 
     // --- Fechas ---

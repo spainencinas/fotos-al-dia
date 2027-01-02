@@ -1273,11 +1273,11 @@ final class Visor {
         l.addView(Pinta.boton(a, "🎤  Hablar", true, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                a.escucha("Di la carpeta y el nombre", new MainActivity.Oye() {
+                escucha("Di la carpeta y el nombre", new MainActivity.Oye() {
                     @Override
-                    public void dicho(String t) {
+                    public void dicho(List<String> t) {
                         if (d[0] != null) d[0].dismiss();
-                        planea(t);
+                        oido(t);
                     }
                 });
             }
@@ -1293,13 +1293,56 @@ final class Visor {
                         if (t.isEmpty()) {
                             a.di("Di o escribe dónde van");
                             dicta("");
-                        } else planea(t);
+                        } else planea(t, Ordenes.entiende(t), new ArrayList<String>(), false);
                     }
                 }).show();
     }
 
-    private void planea(final String frase) {
-        final Ordenes.Orden o = Ordenes.entiende(frase);
+    /** Personas con nombre en la app y nombres ya usados al guardar: lo que conviene que el dictado reconozca. */
+    private Set<String> nombres() {
+        Set<String> r = new java.util.LinkedHashSet<>();
+        for (String x : datos.p.getString("dichos", "").split("\n")) if (!x.isEmpty()) r.add(x);
+        try {
+            if (datos.opcion("caras")) for (Indice.Persona x : Indice.de(a).personas()) if (x.nombre != null) r.add(x.nombre);
+        } catch (RuntimeException e) {
+            // Sin personas.
+        }
+        return r;
+    }
+
+    private void aprende(String nombre) {
+        List<String> l = new ArrayList<>();
+        String n = nombre.toLowerCase(new Locale("es", "ES"));
+        l.add(n);
+        for (String x : datos.p.getString("dichos", "").split("\n")) if (!x.isEmpty() && !x.equals(n) && l.size() < 60) l.add(x);
+        datos.p.edit().putString("dichos", android.text.TextUtils.join("\n", l)).apply();
+    }
+
+    private void escucha(String pista, MainActivity.Oye o) {
+        a.escucha(pista, nombres(), o);
+    }
+
+    private Set<String> palabras() {
+        Set<String> r = new HashSet<>();
+        for (String x : nombres()) for (String y : Ordenes.llano(x).split("[^a-z0-9]+")) if (y.length() > 2) r.add(y);
+        return r;
+    }
+
+    private void oido(List<String> t) {
+        Set<String> anos = new HashSet<>();
+        for (Foto f : marcadas.values()) anos.add(Ordenes.ano(f.cuando));
+        String frase = t.get(Ordenes.mejor(t, palabras(), anos));
+        Ordenes.Orden o = Ordenes.entiende(frase);
+        List<String> otros = new ArrayList<>();
+        for (String x : t) {
+            String n = Ordenes.entiende(x).nombre;
+            if (n != null && !n.equals(o.nombre) && !otros.contains(n)) otros.add(n);
+        }
+        planea(frase, o, otros, false);
+    }
+
+    /** ya: el resultado está visto y solo ha cambiado el nombre; se guarda sin volver a preguntar. */
+    private void planea(final String frase, final Ordenes.Orden o, final List<String> otros, final boolean ya) {
         final List<Foto> l = new ArrayList<>(marcadas.values());
         if (l.isEmpty()) return;
         Collections.sort(l, new Comparator<Foto>() {
@@ -1313,7 +1356,7 @@ final class Visor {
             a.di("Las que ya están en OneDrive solo se pueden mover, no copiar");
             return;
         }
-        a.di("Mirando tus carpetas…");
+        if (!ya) a.di("Mirando tus carpetas…");
         a.fondo(new MainActivity.Trabajo<Ordenes.Plan>() {
             @Override
             public Ordenes.Plan haz() throws Exception {
@@ -1331,47 +1374,101 @@ final class Visor {
 
             @Override
             public void listo(Ordenes.Plan p) {
-                confirma(frase, o, l, p);
+                if (ya) guarda(o, l, p);
+                else confirma(frase, o, otros, l, p);
             }
         });
     }
 
-    private void confirma(final String frase, final Ordenes.Orden o, final List<Foto> l, final Ordenes.Plan p) {
+    private void confirma(final String frase, final Ordenes.Orden o, final List<String> otros, final List<Foto> l, final Ordenes.Plan p) {
         Map<String, Integer> r = new LinkedHashMap<>();
         for (String x : p.rutas) r.put(x, r.containsKey(x) ? r.get(x) + 1 : 1);
-        StringBuilder t = new StringBuilder("He entendido: «" + frase + "»\n");
+        final int n = l.size();
+        StringBuilder t = new StringBuilder("Van a:");
         int k = 0;
         for (Map.Entry<String, Integer> x : r.entrySet()) {
-            if (k++ == 8) {
-                t.append("\n… y ").append(r.size() - 8).append(" carpetas más");
+            if (k++ == 6) {
+                t.append("\n… y ").append(r.size() - 6).append(" carpetas más");
                 break;
             }
-            t.append("\n📁 OneDrive/").append(x.getKey()).append(p.nuevas.contains(x.getKey()) ? " (carpeta nueva)" : "").append(": ").append(x.getValue());
+            t.append("\n📁 ").append(x.getKey()).append(p.nuevas.contains(x.getKey()) ? " (carpeta nueva)" : "").append(r.size() > 1 ? ": " + x.getValue() : "");
         }
-        int n = l.size();
-        t.append("\n\n").append(o.nombre == null ? "Conservan su nombre." : n == 1 ? "Nombre: " + p.nombres.get(0)
-                : "Nombres: de «" + p.nombres.get(0) + "» a «" + p.nombres.get(n - 1) + "», por orden de fecha.");
-        t.append("\n\n").append(o.copiar ? "Se copian. En el móvil siguen como están." : "Salen de donde están ahora y de la galería del móvil.");
-        new AlertDialog.Builder(a).setTitle((o.copiar ? "¿Copiar " : "¿Guardar ") + (n == 1 ? "1 foto?" : n + " fotos?")).setMessage(t)
-                .setNegativeButton("Cancelar", null).setNeutralButton("Corregir", new DialogInterface.OnClickListener() {
+        LinearLayout v = Pinta.columna(a);
+        final AlertDialog[] d = {null};
+        v.addView(Pinta.texto(a, "He entendido: «" + frase + "»", 13, Pinta.SUAVE, false));
+        v.addView(Pinta.texto(a, t, 16, Pinta.TEXTO, true), Pinta.ancho(a, 10));
+        Set<String> anos = new HashSet<>();
+        for (Foto f : l) anos.add(Ordenes.ano(f.cuando));
+        if (o.ano != null && anos.size() == 1 && !anos.contains(o.ano)) {
+            final String bueno = anos.iterator().next();
+            v.addView(Pinta.texto(a, "Ojo: has dicho " + o.ano + ", pero las fotos son de " + bueno + ".", 15, Pinta.ERROR, true), Pinta.ancho(a, 8));
+            v.addView(Pinta.boton(a, "Usar " + bueno, false, new View.OnClickListener() {
+                @Override
+                public void onClick(View x) {
+                    d[0].dismiss();
+                    Ordenes.cambiaAno(o, bueno);
+                    planea(frase, o, otros, false);
+                }
+            }), Pinta.ancho(a, 6));
+        }
+        v.addView(Pinta.texto(a, "Nombre (puedes cambiarlo aquí):", 14, Pinta.SUAVE, false), Pinta.ancho(a, 14));
+        final EditText e = Pinta.campo(a, "Vacío: conservan el suyo");
+        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        e.setText(o.nombre == null ? "" : o.nombre);
+        v.addView(e, Pinta.ancho(a, 4));
+        for (int i = 0; i < Math.min(3, otros.size()); i++) {
+            final String x = otros.get(i);
+            v.addView(Pinta.boton(a, "¿" + x + "?", false, new View.OnClickListener() {
+                @Override
+                public void onClick(View w) {
+                    e.setText(x);
+                }
+            }), Pinta.ancho(a, 6));
+        }
+        v.addView(Pinta.boton(a, "🎤  Decir solo el nombre", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View w) {
+                escucha("Di solo el nombre", new MainActivity.Oye() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void dicho(List<String> t) {
+                        e.setText(Ordenes.limpio(t.get(Ordenes.mejor(t, palabras(), new HashSet<String>()))));
+                    }
+                });
+            }
+        }), Pinta.ancho(a, 6));
+        v.addView(Pinta.texto(a, (n == 1 ? "Llevará el número (01) detrás, o el que siga. " : "Llevarán detrás (01), (02)… por orden de fecha. ")
+                + (o.copiar ? "Se copian: en el móvil siguen como están." : "Salen de donde están ahora y de la galería del móvil."), 14, Pinta.SUAVE, false), Pinta.ancho(a, 12));
+        android.widget.ScrollView s = new android.widget.ScrollView(a);
+        s.addView(a.conMargen(v));
+        d[0] = new AlertDialog.Builder(a).setTitle((o.copiar ? "¿Copiar " : "¿Guardar ") + (n == 1 ? "1 foto?" : n + " fotos?")).setView(s)
+                .setNegativeButton("Cancelar", null).setNeutralButton("Otra carpeta", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface x, int w) {
                         dicta(frase);
                     }
                 }).setPositiveButton(o.copiar ? "Copiar" : "Guardar", new DialogInterface.OnClickListener() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        List<Cola.Orden> q = new ArrayList<>();
-                        for (int i = 0; i < l.size(); i++) {
-                            Cola.Orden x = orden(l.get(i), !o.copiar);
-                            x.ruta = p.rutas.get(i);
-                            if (o.nombre != null) x.nuevo = p.nombres.get(i);
-                            q.add(x);
-                        }
-                        encola(q);
-                        carga();
+                    public void onClick(DialogInterface x, int w) {
+                        String q = Ordenes.limpio(e.getText().toString());
+                        boolean igual = q.equals(o.nombre == null ? "" : o.nombre);
+                        o.nombre = q.isEmpty() ? null : q;
+                        if (o.nombre != null) aprende(o.nombre);
+                        if (igual) guarda(o, l, p);
+                        else planea(frase, o, otros, true); // Con otro nombre puede tocar otra numeración.
                     }
                 }).show();
+    }
+
+    private void guarda(Ordenes.Orden o, List<Foto> l, Ordenes.Plan p) {
+        List<Cola.Orden> q = new ArrayList<>();
+        for (int i = 0; i < l.size(); i++) {
+            Cola.Orden x = orden(l.get(i), !o.copiar);
+            x.ruta = p.rutas.get(i);
+            if (o.nombre != null) x.nuevo = p.nombres.get(i);
+            q.add(x);
+        }
+        encola(q);
+        carga();
     }
 
     private void marca(Foto f) {

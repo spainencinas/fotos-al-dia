@@ -1894,7 +1894,7 @@ public final class MainActivity extends Activity {
             Oye o = oye;
             oye = null;
             List<String> l = r != RESULT_OK || i == null ? null : i.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-            if (o != null && l != null && !l.isEmpty()) o.dicho(l.get(0));
+            if (o != null && l != null && !l.isEmpty()) o.dicho(l);
             return;
         }
         final Uri u = i == null ? null : i.getData();
@@ -1925,19 +1925,22 @@ public final class MainActivity extends Activity {
     }
 
     interface Oye {
-        void dicho(String t);
+        /** Lo que se ha oído; lo más probable, lo primero. */
+        void dicho(List<String> t);
     }
 
     private Oye oye;
 
     /** Abre el dictado del móvil. La app no usa el micrófono: solo recibe el texto. */
-    void escucha(String pista, Oye o) {
+    void escucha(String pista, java.util.Collection<String> nombres, Oye o) {
         oye = o;
         try {
             startActivityForResult(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
                     .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 6)
+                    .putStringArrayListExtra("android.speech.extra.BIASING_STRINGS", new ArrayList<>(nombres)) // Nombres que conviene reconocer (Android 13).
                     .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, pista), VOZ);
         } catch (ActivityNotFoundException | SecurityException e) {
             oye = null;
