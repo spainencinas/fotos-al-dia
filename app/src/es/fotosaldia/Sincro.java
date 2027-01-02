@@ -220,6 +220,7 @@ final class Sincro {
                 r = new Motor.Resultado();
                 r.parada = "Error inesperado: " + e;
             }
+            if (r.borradasMovil > 0) Galeria.cambiada(c);
             guarda(d, r);
             como = r.parada;
             if (como == null && !r.frenos.isEmpty()) como = "Muchas fotos borradas de golpe. Falta que decidas qué hacer, en Inicio.";
@@ -459,6 +460,12 @@ final class Sincro {
     private static boolean porSoltar(Context c, Datos d) {
         return permiso() && !d.opcion("soloVer") && d.conSesion() && d.conCarpeta() && d.aMano().isEmpty()
                 && !Memoria.de(c).albumes().isEmpty();
+    }
+
+    /** Al abrir la app, si hace más de diez minutos de la última: lo cambiado en OneDrive se ve cuanto antes. */
+    static void alAbrir(Context c) {
+        Datos d = new Datos(c);
+        if (!enMarcha() && Math.abs(System.currentTimeMillis() - d.e.getLong("ultima", 0)) > 600000) pronto(c);
     }
 
     /** Una sincronización en cuanto se pueda. */

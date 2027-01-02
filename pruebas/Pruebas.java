@@ -15,7 +15,7 @@ public final class Pruebas {
     static class N { String id, nombre, padre; byte[] b; int v = 1; String fecha = "2024-01-01T00:00:00Z"; }
 
     static class Falso implements HttpHandler {
-        volatile String comp; volatile int niega; final Map<String, N> n = new ConcurrentHashMap<>();
+        volatile boolean sinOrden; volatile String comp; volatile int niega; final Map<String, N> n = new ConcurrentHashMap<>();
         final Map<String, Object[]> ses = new ConcurrentHashMap<>();
         final AtomicInteger ids = new AtomicInteger(), movidas = new AtomicInteger(), pet = new AtomicInteger();
         final AtomicInteger falla = new AtomicInteger(), corta = new AtomicInteger();
@@ -95,7 +95,7 @@ public final class Pruebas {
                 x.padre = np; x.nombre = nn; movidas.incrementAndGet(); r(e, 200, j(x)); return; }
             if (m.equals("DELETE")) { n.remove(x.id); borradas.add(x.nombre); r(e, 204, null == null ? new JSONObject() : null); return; }
             if (hijos && m.equals("POST")) { String nom = new JSONObject(new String(cu, "UTF-8")).getString("name"); if (hijo(x.id, nom) != null) r(e, 409, new JSONObject()); else r(e, 201, j(crea(x.id, nom, null))); return; }
-            if (hijos) {
+            if (hijos) { if (sinOrden && e.getRequestURI().getQuery().contains("$orderby")) { r(e, 400, new JSONObject()); return; }
                 List<N> l = new ArrayList<>(); for (N y : n.values()) if (x.id.equals(y.padre) && !y.id.equals(oculta)) l.add(y);
                 l.sort(Comparator.comparing(y -> y.id));
                 String q = e.getRequestURI().getQuery(); int d = q.contains("salto=") ? Integer.parseInt(q.replaceAll(".*salto=(\\d+).*", "$1")) : 0;
@@ -249,7 +249,7 @@ public final class Pruebas {
         ok(!Movil.rutaBuena("../x") && !Movil.rutaBuena("a/../b") && !Movil.rutaBuena("/etc") && !Movil.rutaBuena("Android/data/x") && !Movil.rutaBuena("a\\b") && Movil.rutaBuena("DCIM/Camera") && Movil.rutaBuena("Android/media/com.whatsapp/x"), "rutas");
         es(o.fugas, "", "permiso solo a Graph");
 
-        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); compartida(); historial(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
+        visor(); papelera(); mudanza(); quedaba(); rastro(); borradas(); cortes(); reciclaje(); compartida(); ordenes(); historial(); cuentas(); sueltos(); caras(); es(o.fugas, "", "permiso solo a Graph 2");
         String c = Copia.cierra("{\"a\":\"ñ\"}", "clave larga ñ".toCharArray()); es(Copia.abre(c, "clave larga ñ".toCharArray()), "{\"a\":\"ñ\"}", "copia"); ok(!c.contains("ñ"), "cifrada");
         for (String mala : new String[]{"otra", ""}) try { Copia.abre(c, mala.isEmpty() ? "x".toCharArray() : mala.toCharArray()); ok(false, "mala"); } catch (IOException e) { bien++; }
         try { Copia.abre("hola", "x".toCharArray()); ok(false, "no copia"); } catch (IOException e) { bien++; }
@@ -336,6 +336,22 @@ public final class Pruebas {
         int antes = o.n.size(); o.niega = 2; r = vc(s); ok(r.parada != null && r.parada.contains("No he tocado nada"), "sin acceso se para: " + r.parada); es(r.borradasMovil, 0, "no quita nada"); ok(t.resolve("DCIM/Camera/a3.jpg").toFile().exists(), "sigue en el móvil"); o.niega = 1; pon("DCIM/Camera/z.jpg", 9, 9); r = vc(s); es(r.subidas.get(), 0, "solo lectura"); ok(r.problemas.toString().contains("Puede editar"), "lo explica " + r.problemas); es(o.n.size(), antes, "intacto"); o.niega = 0; es(vc(s).subidas.get(), 1, "al volver el permiso");
         N guardada = o.n.remove(s.id); r = vc(s); ok(r.parada != null, "carpeta borrada"); es(r.borradasMovil, 0, "borrada: el móvil no se toca"); o.n.put(s.id, guardada); quietoc(s, "recuperada"); es(o.n.values().stream().filter(x -> cp.id.equals(x.padre)).count(), 1L, "lo de papá, igual"); es(o.borradas.size(), 0, "nada borrado");
         nom = new Nombres(); es(nom.carpeta("Pictures/Papelera"), "Papelera (álbum)", "álbum que se llama Papelera"); o.comp = null; plano = false; nuevos = true; mano.clear();
+    }
+    static String en(String f) { Ordenes.Orden x = Ordenes.entiende(f); return x.ano + "|" + x.mes + "|" + x.resto + "|" + x.nombre + (x.copiar ? "|copia" : ""); }
+    static void ordenes() throws Exception {
+        es(en("Guárdalas en enero de 2027 con el nombre Cumpleaños de Ana"), "2027|1|[]|CUMPLEAÑOS DE ANA", "frase"); es(en("guarda las fotos en 2026 barra diciembre y llámalas Día de Navidad."), "2026|12|[]|DÍA DE NAVIDAD", "barra"); es(en("Cumpleaños de Ana"), "null|0|[]|CUMPLEAÑOS DE ANA", "solo nombre");
+        es(en("llámalas Cena de empresa y guárdalas en la carpeta Trabajo"), "null|0|[TRABAJO]|CENA DE EMPRESA", "al revés"); es(en("Guárdalas en la carpeta Navarra dentro de 2026"), "2026|0|[NAVARRA]|null", "dentro"); es(en("muévelas a 2026 diciembre Día de Navidad con nombre Regalos"), "2026|12|[DÍA DE NAVIDAD]|REGALOS", "tres niveles");
+        es(en("cópialas en Golf"), "null|0|[GOLF]|null|copia", "copiar"); es(en("guárdalas por fecha con el nombre Playa"), "null|0|[]|PLAYA", "por fecha"); es(en("en la carpeta Mayores que se llamen Boda: \"Luis/Eva\""), "null|0|[MAYORES]|BODA LUIS EVA", "signos"); es(en("ponles de nombre Excursión y guárdalas en marzo"), "null|3|[]|EXCURSIÓN", "ponles nombre"); es(en("guárdalas en el álbum Navarra de 2026"), "2026|0|[NAVARRA]|null", "año al final"); es(en("Marzo en flor"), "null|0|[]|MARZO EN FLOR", "nombre con mes");
+        java.text.SimpleDateFormat z = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm"); es(z.format(new Date(Ordenes.cuando("20270101_195220.jpg", 0, 5))), "2027-01-01 19:52", "fecha del nombre"); es(z.format(new Date(Ordenes.cuando("IMG-20261225-WA0012.jpg", 0, 5))), "2026-12-25 12:00", "WhatsApp"); es(Ordenes.cuando("foto.jpg", 0, 5), 5L, "del archivo"); es(Ordenes.cuando("1234567890123.jpg", 0, 5), 5L, "no es fecha"); es(Ordenes.mes(z.parse("2027-01-01 10:00").getTime()), "Enero de 2027", "mes");
+        nuevo(); N c = o.crea("root", "FOTOS CASA", null), a27 = o.crea(c.id, "2027", null), a26 = o.crea(c.id, "2026", null), en = o.crea(a27.id, "1 ENERO", null), di = o.crea(a26.id, "12 DICIEMBRE", null), nav = o.crea(di.id, "DIA DE NAVIDAD", null), m = o.crea("root", "MOVILES", null), pa = o.crea(m.id, "PAPA", null), al = o.crea(pa.id, "2026 NAVARRA", null), cam = o.crea(pa.id, "Camera", null); o.crea(c.id, "2025", null);
+        es(Ordenes.Sitios.archivo(g()), "FOTOS CASA", "encuentra el archivo"); o.crea(en.id, "CUMPLEAÑOS DE ANA (03).jpg", by(1, 5)); List<String> n = Arrays.asList("20270101_195015.jpg", "20270101_195019.MP4"); long d1 = Ordenes.cuando(n.get(0), 0, 0); List<Long> f = Arrays.asList(d1, d1 + 4000);
+        String[][] q = {{"Cumpleaños de Ana", "FOTOS CASA/2027/1 ENERO", "[CUMPLEAÑOS DE ANA (04).jpg, CUMPLEAÑOS DE ANA (05).mp4]", "[]"}, {"guárdalas en la carpeta día de navidad dentro de diciembre de 2026", "FOTOS CASA/2026/12 DICIEMBRE/DIA DE NAVIDAD", n.toString(), "[]"}, {"guárdalas en Navarra 2026", "MOVILES/PAPA/2026 NAVARRA", n.toString(), "[]"}, {"guárdalas en febrero con el nombre Nieve", "FOTOS CASA/2027/2 FEBRERO", "[NIEVE (01).jpg, NIEVE (02).mp4]", "[FOTOS CASA/2027/2 FEBRERO]"}, {"guárdalas en la carpeta Amigos", "FOTOS CASA/AMIGOS", n.toString(), "[FOTOS CASA/AMIGOS]"}};
+        for (String[] x : q) { Ordenes.Plan p = new Ordenes.Sitios(g(), "FOTOS CASA", "MOVILES/PAPA", "").plan(Ordenes.entiende(x[0]), n, f); es(p.rutas.get(0), x[1], x[0]); es(p.nombres.toString(), x[2], x[0]); es(p.nuevas.toString(), x[3], x[0]); }
+        nuevo(); mano.add("DCIM/Camera"); for (int i = 0; i < 6; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 90 + i); va(); pon("DCIM/Camera/b.jpg", 40, 77); ap.clear();
+        for (String w : new String[]{"a1.jpg", "b.jpg"}) { Cola.Orden x = new Cola.Orden(); x.n = ++on; x.mover = true; x.album = "DCIM/Camera"; x.nombre = w; x.ruta = "CASA/2027/1 ENERO"; x.nuevo = w.equals("b.jpg") ? "FIESTA (02).jpg" : "FIESTA (01).jpg"; st.co.add(x); } Cola.Orden x = new Cola.Orden(); x.n = ++on; x.mover = true; x.id = nube("DCIM/Camera/a2.jpg").id; x.nombre = "a2.jpg"; x.ruta = "CASA/2027/1 ENERO"; x.nuevo = "FIESTA (03).jpg"; st.co.add(x);
+        cola(null); ok(Arrays.equals(o.ruta("CASA/2027/1 ENERO/FIESTA (01).jpg").b, by(1, 91)) && Arrays.equals(o.ruta("CASA/2027/1 ENERO/FIESTA (02).jpg").b, by(40, 77)) && Arrays.equals(o.ruta("CASA/2027/1 ENERO/FIESTA (03).jpg").b, by(2, 92)), "guardadas con su nombre"); for (String w : new String[]{"a1", "a2", "b"}) ok(!t.resolve("DCIM/Camera/" + w + ".jpg").toFile().exists(), "sale de la galería " + w); ok(ap.toString().contains("con el nombre «FIESTA (03).jpg»"), "historial"); quieto("guardadas");
+        o.sinOrden = true; Graph.Pagina pg = g().pagina(g().carpeta("CASA/2027/1 ENERO"), null, "name desc"); es(pg.items.size(), 3, "sin orden, igual"); o.sinOrden = false; es(g().pagina(g().carpeta("CASA/2027/1 ENERO"), null, "name desc").items.size(), 3, "con orden");
+        nuevo(); mano.add("DCIM/Camera"); for (int i = 0; i < 9; i++) pon("DCIM/Camera/a" + i + ".jpg", i, 90 + i); va(); o.n.remove(nube("DCIM/Camera/a1.jpg").id); for (int i = 0; i < 9; i++) o.crea(nube("DCIM/Camera").id, "n" + i + ".jpg", by(60 + i, 500)); ap.clear(); va(); ok(ap.get(0).startsWith("2|") && ap.size() == 10, "lo que sale, antes de las descargas"); mano.clear();
     }
     static List<String> ap = new CopyOnWriteArrayList<>(); static Historial.Diario diario = (k, a, n, q, z) -> ap.add(k + "|" + a + "|" + n + "|" + q + "|" + z);
     static String ap() { List<String> l = new ArrayList<>(ap); Collections.sort(l); ap.clear(); return l.toString(); }

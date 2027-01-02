@@ -12,6 +12,7 @@ final class Cola {
         String album;        // Si la foto es del móvil, su álbum; si es de OneDrive, null.
         String nombre, id;   // Nombre del archivo, y su identificador si es de OneDrive.
         String destino, ruta; // Carpeta de OneDrive a la que va; sin destino, se crea la ruta.
+        String nuevo;        // Nombre que tendrá allí, o null si conserva el suyo.
         String error;
     }
 
@@ -53,7 +54,8 @@ final class Cola {
                 libreta.hecha(o.n);
                 hechas++;
                 if (diario != null) diario.apunta(Historial.MOVIDA, o.album == null ? "" : o.album, o.nombre,
-                        (o.mover || o.album == null ? "Movida" : "Copiada") + (o.ruta == null ? " a otra carpeta" : " a «" + o.ruta + "»"), 0);
+                        (o.mover || o.album == null ? "Movida" : "Copiada") + (o.ruta == null ? " a otra carpeta" : " a «" + o.ruta + "»")
+                        + (o.nuevo == null ? "" : " con el nombre «" + o.nuevo + "»"), 0);
             } catch (Fallo f) {
                 if (f.grave) return f.getMessage();
                 if (f.codigo == 429 || f.codigo >= 500) return "OneDrive no responde. Seguirá más tarde.";
@@ -72,7 +74,8 @@ final class Cola {
     }
 
     private void deNube(Orden o) throws IOException {
-        nube.mueveLibre(o.id, o.nombre, destino(o));
+        if (o.nuevo != null) nube.mueveComo(o.id, o.nuevo, destino(o));
+        else nube.mueveLibre(o.id, o.nombre, destino(o));
         String[] a = libreta.porId(o.id);
         if (a == null) return;
         // También está en el móvil: ya no es de ese álbum, así que sale de la galería.
@@ -87,14 +90,15 @@ final class Cola {
         if (o.mover && x != null && (!f.exists() || igual(f, x))) {
             Graph.Item i = nube.vivo(x.id);
             if (i != null && !Motor.cambiaNube(i, x)) { // Ya está subida: basta con cambiarla de carpeta allí.
-                nube.mueveLibre(i.id, i.nombre, destino(o));
+                if (o.nuevo != null) nube.mueveComo(i.id, o.nuevo, destino(o));
+                else nube.mueveLibre(i.id, i.nombre, destino(o));
                 saca(o.album, k, x, o.nombre);
                 return;
             }
         }
         if (!f.exists()) throw new Fallo(0, false, "La foto ya no está en el móvil.");
         long tam = f.length(), fecha = f.lastModified();
-        nube.subeLibre(f, o.nombre, destino(o), estado);
+        nube.subeLibre(f, o.nuevo != null ? o.nuevo : o.nombre, destino(o), estado);
         if (!o.mover) return;
         if (f.length() != tam || f.lastModified() != fecha)
             throw new Fallo(0, false, "La foto ha cambiado mientras se subía. Sigue en el móvil.");

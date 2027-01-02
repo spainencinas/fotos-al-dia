@@ -42,8 +42,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Navegador de fotos del móvil y de OneDrive. De OneDrive solo se piden miniaturas, que se quedan en la memoria
- * mientras se ven. Para archivar se marcan fotos, se navega hasta la carpeta y la cola las cambia de sitio.
+ * Navegador de fotos del móvil y de OneDrive. De OneDrive solo se piden miniaturas, que se guardan
+ * en la carpeta privada de la app (Guardadas). Para archivar se marcan fotos, se navega hasta la carpeta y la cola las cambia de sitio.
  */
 final class Visor {
     static final class Foto {
@@ -51,6 +51,7 @@ final class Visor {
         String album;
         Graph.Item i;    // …o de OneDrive.
         String ruta = "";
+        long cuando, fecha, tam; // Cuándo se hizo, cambio del archivo del móvil y lo que ocupa.
 
         String nombre() {
             return f != null ? f.getName() : i.nombre;
@@ -89,8 +90,19 @@ final class Visor {
     };
     private static final Map<String, int[]> ALTURAS = new java.util.HashMap<>(); // Por dónde iba en cada sitio.
 
-    private static final int FILA = 3;
-    private static final ExecutorService HILOS = Executors.newFixedThreadPool(4);
+    private static final int MAS = 6; // Columnas, como mucho.
+    /** Primero lo último que se ha pedido, que es lo que se está viendo. */
+    private static final ExecutorService HILOS = new java.util.concurrent.ThreadPoolExecutor(8, 8, 30, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+                @Override
+                public boolean offer(Runnable r) {
+                    return offerFirst(r);
+                }
+            });
+    private static final String[][] ORDENES = {{"fecha-", "Fecha: las nuevas primero"}, {"fecha+", "Fecha: las antiguas primero"}, {"nombre+", "Nombre: de la A a la Z"},
+            {"nombre-", "Nombre: de la Z a la A"}, {"tam-", "Tamaño: las más grandes primero"}, {"tipo+", "Tipo: primero los vídeos"}};
+    private int columnas;
+    private String orden;
     private static final LruCache<String, Bitmap> VISTAS =
             new LruCache<String, Bitmap>((int) Math.min(64 << 20, Runtime.getRuntime().maxMemory() / 6)) {
                 @Override
@@ -134,6 +146,14 @@ final class Visor {
         ninos = d.opcion("ninos");
         enNube = ninos;
         empieza = d.archivo();
+        columnas = Math.max(1, Math.min(MAS, d.p.getInt("columnas", 3)));
+        orden = d.p.getString("orden", "fecha-");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Guardadas.recorta(Visor.this.a);
+            }
+        }).start();
     }
 
     /** Vuelve de una búsqueda a las carpetas. */
@@ -238,6 +258,13 @@ final class Visor {
         ANTES.clear();
         ALTURAS.clear();
         guardadas(c).edit().clear().apply();
+        final android.content.Context x = c.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Guardadas.olvida(x);
+            }
+        }).start();
     }
 
     // --- Listas de carpetas guardadas, para no esperar al abrir la app ---
@@ -294,9 +321,40 @@ final class Visor {
         }
     }
 
+    /** Las fotos de la última vez, leídas del disco. Fuera del hilo de la pantalla. */
+    private List<Foto> deDisco(String s, String al, String ruta) {
+        org.json.JSONArray l = s == null ? null : Guardadas.lista(a, s);
+        if (l == null) return null;
+        List<Foto> r = new ArrayList<>();
+        File raiz = al == null ? null : Sincro.movil(a).raiz;
+        try {
+            for (int k = 0; k < l.length(); k++) r.add(Guardadas.foto(l.getJSONObject(k), al, raiz, ruta));
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+        return r;
+    }
+
+    private void aDisco(final String s, final List<Foto> l) {
+        final List<Foto> copia = new ArrayList<>(l);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    org.json.JSONArray j = new org.json.JSONArray();
+                    for (Foto f : copia) j.put(Guardadas.json(f));
+                    Guardadas.lista(a, s, j);
+                } catch (org.json.JSONException e) {
+                    // Solo sirve para ir más deprisa.
+                }
+            }
+        }).start();
+    }
+
     private void apunta(String s, Vista v) {
         if (s == null) return;
         ANTES.put(s, v);
+        if (!s.equals("m")) aDisco(s, v.fotos);
         if (!s.startsWith("n:")) return;
         try {
             org.json.JSONArray l = new org.json.JSONArray();
@@ -368,10 +426,24 @@ final class Visor {
             alto.addView(f);
         }
         donde = Pinta.texto(a, "", 14, Pinta.SUAVE, false);
-        alto.addView(donde, Pinta.ancho(a, 10));
+        LinearLayout sitio = new LinearLayout(a);
+        sitio.setGravity(Gravity.CENTER_VERTICAL);
+        sitio.addView(donde, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView o = Pinta.texto(a, "Ordenar", 14, Pinta.ACENTO, true);
+        o.setGravity(Gravity.CENTER);
+        o.setMinHeight(Pinta.dp(a, 44));
+        o.setPadding(m, 0, m / 2, 0);
+        o.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                eligeOrden();
+            }
+        });
+        sitio.addView(o);
+        alto.addView(sitio, Pinta.ancho(a, 4));
         c.addView(alto);
 
-        ListView l = new ListView(a);
+        ListView l = new Lista();
         l.setDivider(null);
         l.setSelector(android.R.color.transparent);
         adaptador = new Filas();
@@ -488,6 +560,7 @@ final class Visor {
             for (Carpeta x : v.carpetas)
                 if (x.album != null ? !datos.oculto(x.album) : !no.contains(Motor.clave(ruta() + "/" + x.nombre))) carpetas.add(x);
             fotos.addAll(v.fotos);
+            ordena();
         }
         estado = habia ? "" : "Cargando…";
         enCola = new HashSet<>();
@@ -499,10 +572,11 @@ final class Visor {
         if (y != null) lista.setSelectionFromTop(y[0], y[1]);
         final boolean nube = enNube;
         final Fuente fu = destino ? null : fuente;
-        final String al = album;
+        final String al = album, disco = habia && !fotos.isEmpty() ? null : s, rr = nube ? ruta() : "";
         new Thread(new Runnable() {
             @Override
             public void run() {
+                if (!(nube ? fu != null : al == null)) deprisa(mia, deDisco(disco, nube ? null : al, rr));
                 String fin = "";
                 try {
                     if (fu != null) deFuente(mia, fu);
@@ -533,6 +607,24 @@ final class Visor {
         }).start();
     }
 
+    /** Lo guardado se enseña ya; cuando llegue lo de ahora, lo sustituye. */
+    private void deprisa(final int mia, final List<Foto> l) {
+        if (l == null || l.isEmpty()) return;
+        h.post(new Runnable() {
+            @Override
+            public void run() {
+                if (mia != vez || !fotos.isEmpty()) return;
+                habia = true;
+                fotos.addAll(l);
+                ordena();
+                estado = "";
+                repinta();
+                int[] y = deLista == null ? null : ALTURAS.get(deLista);
+                if (y != null) lista.setSelectionFromTop(y[0], y[1]);
+            }
+        });
+    }
+
     private void suma(final int mia, final List<Carpeta> c, final List<Foto> f, final String fin) {
         h.post(new Runnable() {
             @Override
@@ -553,6 +645,7 @@ final class Visor {
                         fotos.addAll(llega.fotos);
                     }
                 }
+                if (!f.isEmpty() || fin != null) ordena();
                 if (fin != null) estado = !fin.isEmpty() ? fin : carpetas.isEmpty() && fotos.isEmpty() ? "No hay fotos aquí." : "";
                 repinta();
             }
@@ -568,6 +661,8 @@ final class Visor {
             Foto x = new Foto();
             x.i = i;
             x.ruta = r.get(n++);
+            x.tam = i.tam;
+            x.cuando = Ordenes.cuando(i.nombre, i.hecha, i.fecha);
             boolean fuera = false;
             for (String o : no) fuera |= (Motor.clave(x.ruta) + "/").startsWith(o + "/");
             if (!fuera) l.add(x);
@@ -586,16 +681,11 @@ final class Visor {
                 Foto x = new Foto();
                 x.f = f;
                 x.album = al;
+                x.fecha = f.lastModified();
+                x.tam = f.length();
+                x.cuando = Ordenes.cuando(f.getName(), 0, x.fecha);
                 l.add(x);
             }
-            final Map<File, Long> t = new java.util.HashMap<>();
-            for (Foto x : l) t.put(x.f, x.f.lastModified());
-            Collections.sort(l, new Comparator<Foto>() {
-                @Override
-                public int compare(Foto x, Foto y) {
-                    return Long.compare(t.get(y.f), t.get(x.f));
-                }
-            });
         }
         suma(mia, c, l, null);
     }
@@ -625,10 +715,12 @@ final class Visor {
             throw new Fallo(0, false, "Cargando…");
         }
         Graph.Item d = aqui();
+        String primero = orden.equals("fecha-") ? "lastModifiedDateTime desc" : orden.equals("fecha+") ? "lastModifiedDateTime" : orden.equals("nombre-") ? "name desc"
+                : orden.equals("tam-") ? "size desc" : "name";
         String r = ruta(), sig = null;
         Set<String> no = r.equalsIgnoreCase(datos.carpeta()) ? datos.carpetasOcultas() : new HashSet<String>();
         do {
-            Graph.Pagina p = g.pagina(d, sig);
+            Graph.Pagina p = g.pagina(d, sig, primero);
             List<Carpeta> c = new ArrayList<>();
             List<Foto> l = new ArrayList<>();
             for (Graph.Item i : p.items) {
@@ -643,6 +735,8 @@ final class Visor {
                     Foto x = new Foto();
                     x.i = i;
                     x.ruta = r;
+                    x.tam = i.tam;
+                    x.cuando = Ordenes.cuando(i.nombre, i.hecha, i.fecha);
                     l.add(x);
                 }
             }
@@ -654,7 +748,18 @@ final class Visor {
     private void repinta() {
         filas.clear();
         filas.addAll(carpetas);
-        for (int i = 0; i < fotos.size(); i += FILA) filas.add(new ArrayList<>(fotos.subList(i, Math.min(fotos.size(), i + FILA))));
+        boolean meses = orden.startsWith("fecha");
+        String mes = null;
+        List<Foto> fila = null;
+        for (Foto f : fotos) {
+            String m = meses ? Ordenes.mes(f.cuando) : null;
+            if (meses && !m.equals(mes)) {
+                filas.add(mes = m);
+                fila = null;
+            }
+            if (fila == null || fila.size() == columnas) filas.add(fila = new ArrayList<>());
+            fila.add(f);
+        }
         if (adaptador != null) adaptador.notifyDataSetChanged();
         String r = fuente != null && !destino ? "En tu OneDrive" : enNube ? "OneDrive/" + ruta() : album == null ? "Álbumes del móvil" : album;
         donde.setText(estado.isEmpty() ? r + (fotos.isEmpty() ? "" : " · " + fotos.size() + " fotos") : r + "\n" + estado);
@@ -706,13 +811,19 @@ final class Visor {
                     recupera();
                 }
             });
+            if (!enPapelera()) boton("Guardar: dilo o escríbelo", true, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dicta("");
+                }
+            });
             boton("Compartir (" + n + ")", false, new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     Compartir.comparte(a, datos, new ArrayList<>(marcadas.values()));
                 }
             });
-            boton("Llevar a otra carpeta (" + n + ")", !enPapelera(), new View.OnClickListener() {
+            boton("Elegir la carpeta a mano (" + n + ")", false, new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     destino = true;
@@ -921,12 +1032,12 @@ final class Visor {
 
         @Override
         public int getViewTypeCount() {
-            return 2;
+            return 3;
         }
 
         @Override
         public int getItemViewType(int n) {
-            return filas.get(n) instanceof Carpeta ? 0 : 1;
+            return filas.get(n) instanceof Carpeta ? 0 : filas.get(n) instanceof String ? 2 : 1;
         }
 
         @Override
@@ -956,18 +1067,28 @@ final class Visor {
                 ((TextView) f.getChildAt(1)).setText(c.abajo);
                 return f;
             }
+            if (getItemViewType(n) == 2) {
+                TextView t = (TextView) v;
+                if (t == null) {
+                    t = Pinta.texto(a, "", 16, Pinta.TEXTO, true);
+                    int m = Pinta.dp(a, 12);
+                    t.setPadding(m, m, m, m / 2);
+                }
+                t.setText((String) filas.get(n));
+                return t;
+            }
             List<Foto> l = (List<Foto>) filas.get(n);
             LinearLayout f = (LinearLayout) v;
             if (f == null) f = filaFotos();
-            for (int i = 0; i < FILA; i++) celda((FrameLayout) f.getChildAt(i), i < l.size() ? l.get(i) : null);
+            for (int i = 0; i < columnas; i++) celda((FrameLayout) f.getChildAt(i), i < l.size() ? l.get(i) : null);
             return f;
         }
     }
 
     private LinearLayout filaFotos() {
         LinearLayout f = new LinearLayout(a);
-        int lado = a.getResources().getDisplayMetrics().widthPixels / FILA, m = Pinta.dp(a, 1);
-        for (int i = 0; i < FILA; i++) {
+        int lado = a.getResources().getDisplayMetrics().widthPixels / columnas, m = Pinta.dp(a, 1);
+        for (int i = 0; i < columnas; i++) {
             FrameLayout c = new FrameLayout(a);
             c.setPadding(m, m, m, m);
             ImageView v = new ImageView(a);
@@ -1020,6 +1141,239 @@ final class Visor {
         });
     }
 
+    private static String mini(Foto f) {
+        return f.clave() + (f.f != null ? f.fecha : "" + f.i.etag);
+    }
+
+    // --- Más grandes o más pequeñas, y en qué orden ---
+
+    /** La lista, que además entiende el pellizco: separar los dedos enseña menos fotos y más grandes. */
+    private final class Lista extends ListView {
+        private final android.view.ScaleGestureDetector dedos;
+        private float van = 1;
+        private boolean pellizco;
+
+        Lista() {
+            super(a);
+            dedos = new android.view.ScaleGestureDetector(a, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScale(android.view.ScaleGestureDetector d) {
+                    van *= d.getScaleFactor();
+                    if (van > 1.3f) {
+                        van = 1;
+                        columnas(columnas - 1);
+                    } else if (van < 0.77f) {
+                        van = 1;
+                        columnas(columnas + 1);
+                    }
+                    return true;
+                }
+            });
+            dedos.setQuickScaleEnabled(false);
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent e) {
+            dedos.onTouchEvent(e);
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) pellizco = false;
+            if (e.getPointerCount() > 1 && !pellizco) {
+                pellizco = true;
+                van = 1;
+                MotionEvent c = MotionEvent.obtain(e); // Que no cuente además como tocar o mantener pulsada una foto.
+                c.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(c);
+                c.recycle();
+            }
+            return pellizco || super.dispatchTouchEvent(e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void columnas(int n) {
+        if (n < 1 || n > MAS || n == columnas || fotos.isEmpty()) return;
+        Foto f = null; // La primera que se ve sigue arriba.
+        for (int i = lista.getFirstVisiblePosition(); i < filas.size() && f == null; i++)
+            if (filas.get(i) instanceof List) f = ((List<Foto>) filas.get(i)).get(0);
+        columnas = n;
+        datos.p.edit().putInt("columnas", n).apply();
+        ALTURAS.clear();
+        repinta();
+        lista.setAdapter(adaptador); // Las filas de antes tienen otro número de huecos.
+        for (int i = 0; i < filas.size(); i++) if (f != null && filas.get(i) instanceof List && ((List<Foto>) filas.get(i)).contains(f)) {
+            lista.setSelection(i);
+            break;
+        }
+    }
+
+    private void eligeOrden() {
+        String[] t = new String[ORDENES.length];
+        int ya = 0;
+        for (int i = 0; i < t.length; i++) {
+            t[i] = ORDENES[i][1];
+            if (ORDENES[i][0].equals(orden)) ya = i;
+        }
+        new AlertDialog.Builder(a).setTitle("Ordenar").setSingleChoiceItems(t, ya, new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface d, int n) {
+                d.dismiss();
+                orden = ORDENES[n][0];
+                datos.p.edit().putString("orden", orden).apply();
+                ALTURAS.clear();
+                ordena();
+                repinta();
+                lista.setSelection(0);
+            }
+        }).show();
+    }
+
+    private void ordena() {
+        final boolean al = orden.endsWith("-");
+        final char que = orden.charAt(0) == 't' ? orden.charAt(1) : orden.charAt(0); // f, n, a (tamaño), i (tipo)
+        final java.text.Collator c = java.text.Collator.getInstance(new Locale("es", "ES"));
+        Collections.sort(fotos, new Comparator<Foto>() {
+            @Override
+            public int compare(Foto x, Foto y) {
+                int r = que == 'f' ? Long.compare(x.cuando, y.cuando) : que == 'a' ? Long.compare(x.tam, y.tam)
+                        : que == 'i' ? Boolean.compare(y.video(), x.video()) : 0;
+                if (r == 0 && que == 'i') return Long.compare(y.cuando, x.cuando);
+                if (r == 0) r = x.nombre().compareToIgnoreCase(y.nombre());
+                return al ? -r : r;
+            }
+        });
+        if (enNube) Collections.sort(carpetas, new Comparator<Carpeta>() {
+            @Override
+            public int compare(Carpeta x, Carpeta y) {
+                int r = porNumero(x.nombre, y.nombre, c);
+                return que == 'n' && al ? -r : r;
+            }
+        });
+    }
+
+    /** «2 FEBRERO» antes que «10 OCTUBRE». */
+    private static int porNumero(String x, String y, java.text.Collator c) {
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("^(\\d{1,9})(?!\\d)");
+        java.util.regex.Matcher m = p.matcher(x), n = p.matcher(y);
+        if (m.find() && n.find()) {
+            int r = Integer.compare(Integer.parseInt(m.group(1)), Integer.parseInt(n.group(1)));
+            if (r != 0) return r;
+        }
+        return c.compare(x, y);
+    }
+
+    // --- Guardar diciendo dónde y con qué nombre ---
+
+    private void dicta(String texto) {
+        final EditText e = Pinta.campo(a, "Guárdalas en enero de 2027 con el nombre…");
+        e.setSingleLine(false);
+        e.setMaxLines(4);
+        e.setText(texto);
+        LinearLayout l = Pinta.columna(a);
+        l.addView(e, Pinta.ancho(a, 0));
+        final AlertDialog[] d = {null};
+        l.addView(Pinta.boton(a, "🎤  Hablar", true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                a.escucha("Di la carpeta y el nombre", new MainActivity.Oye() {
+                    @Override
+                    public void dicho(String t) {
+                        if (d[0] != null) d[0].dismiss();
+                        planea(t);
+                    }
+                });
+            }
+        }), Pinta.ancho(a, 10));
+        l.addView(Pinta.texto(a, "Ejemplos:\n• Guárdalas en enero de 2027 con el nombre Cumpleaños de Ana\n• Guárdalas en la carpeta Navarra dentro de 2026\n• Cumpleaños de Ana"
+                + "\n\nSi no dices carpeta, van al año y mes de cada foto. Si no dices nombre, conservan el suyo. Antes de mover nada te enseño cómo queda.",
+                14, Pinta.SUAVE, false), Pinta.ancho(a, 12));
+        d[0] = new AlertDialog.Builder(a).setTitle(marcadas.size() == 1 ? "¿Dónde la guardo?" : "¿Dónde guardo las " + marcadas.size() + "?").setView(a.conMargen(l))
+                .setNegativeButton("Cancelar", null).setPositiveButton("Seguir", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface x, int w) {
+                        String t = e.getText().toString().trim();
+                        if (t.isEmpty()) {
+                            a.di("Di o escribe dónde van");
+                            dicta("");
+                        } else planea(t);
+                    }
+                }).show();
+    }
+
+    private void planea(final String frase) {
+        final Ordenes.Orden o = Ordenes.entiende(frase);
+        final List<Foto> l = new ArrayList<>(marcadas.values());
+        if (l.isEmpty()) return;
+        Collections.sort(l, new Comparator<Foto>() {
+            @Override
+            public int compare(Foto x, Foto y) {
+                int r = Long.compare(x.cuando, y.cuando);
+                return r != 0 ? r : x.nombre().compareToIgnoreCase(y.nombre());
+            }
+        });
+        if (o.copiar) for (Foto f : l) if (f.f == null) {
+            a.di("Las que ya están en OneDrive solo se pueden mover, no copiar");
+            return;
+        }
+        a.di("Mirando tus carpetas…");
+        a.fondo(new MainActivity.Trabajo<Ordenes.Plan>() {
+            @Override
+            public Ordenes.Plan haz() throws Exception {
+                List<String> n = new ArrayList<>();
+                List<Long> t = new ArrayList<>();
+                for (Foto f : l) {
+                    n.add(f.nombre());
+                    t.add(f.cuando);
+                }
+                Graph g = Sincro.nube(datos);
+                String base = datos.archivo();
+                if (base.isEmpty() && !datos.compartida()) base = Ordenes.Sitios.archivo(g);
+                return new Ordenes.Sitios(g, base == null ? "" : base, datos.carpeta(), "").plan(o, n, t);
+            }
+
+            @Override
+            public void listo(Ordenes.Plan p) {
+                confirma(frase, o, l, p);
+            }
+        });
+    }
+
+    private void confirma(final String frase, final Ordenes.Orden o, final List<Foto> l, final Ordenes.Plan p) {
+        Map<String, Integer> r = new LinkedHashMap<>();
+        for (String x : p.rutas) r.put(x, r.containsKey(x) ? r.get(x) + 1 : 1);
+        StringBuilder t = new StringBuilder("He entendido: «" + frase + "»\n");
+        int k = 0;
+        for (Map.Entry<String, Integer> x : r.entrySet()) {
+            if (k++ == 8) {
+                t.append("\n… y ").append(r.size() - 8).append(" carpetas más");
+                break;
+            }
+            t.append("\n📁 OneDrive/").append(x.getKey()).append(p.nuevas.contains(x.getKey()) ? " (carpeta nueva)" : "").append(": ").append(x.getValue());
+        }
+        int n = l.size();
+        t.append("\n\n").append(o.nombre == null ? "Conservan su nombre." : n == 1 ? "Nombre: " + p.nombres.get(0)
+                : "Nombres: de «" + p.nombres.get(0) + "» a «" + p.nombres.get(n - 1) + "», por orden de fecha.");
+        t.append("\n\n").append(o.copiar ? "Se copian. En el móvil siguen como están." : "Salen de donde están ahora y de la galería del móvil.");
+        new AlertDialog.Builder(a).setTitle((o.copiar ? "¿Copiar " : "¿Guardar ") + (n == 1 ? "1 foto?" : n + " fotos?")).setMessage(t)
+                .setNegativeButton("Cancelar", null).setNeutralButton("Corregir", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        dicta(frase);
+                    }
+                }).setPositiveButton(o.copiar ? "Copiar" : "Guardar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        List<Cola.Orden> q = new ArrayList<>();
+                        for (int i = 0; i < l.size(); i++) {
+                            Cola.Orden x = orden(l.get(i), !o.copiar);
+                            x.ruta = p.rutas.get(i);
+                            if (o.nombre != null) x.nuevo = p.nombres.get(i);
+                            q.add(x);
+                        }
+                        encola(q);
+                        carga();
+                    }
+                }).show();
+    }
+
     private void marca(Foto f) {
         if (f.i != null && f.i.unidad != null) return;
         if (marcadas.remove(f.clave()) == null) marcadas.put(f.clave(), f);
@@ -1027,21 +1381,25 @@ final class Visor {
     }
 
     private void mini(final ImageView v, final Foto f) {
-        final String k = f.clave() + (f.f != null ? f.f.lastModified() : "" + f.i.etag);
+        final String chica = mini(f);
+        final boolean grande = columnas <= 2;
+        final String k = grande ? chica + "|g" : chica;
         if (k.equals(v.getTag())) return;
         v.setTag(k);
         Bitmap b = VISTAS.get(k);
-        v.setImageBitmap(b);
+        v.setImageBitmap(b != null ? b : VISTAS.get(chica)); // La pequeña, mientras llega la grande.
         if (b != null) return;
         final boolean buena = Sincro.redVale(a, "wifi");
         HILOS.execute(new Runnable() {
             @Override
             public void run() {
                 if (!k.equals(v.getTag())) return; // Ya se ha pasado de largo.
-                Bitmap r = null;
-                try {
+                Bitmap r = Guardadas.mini(a, k);
+                final boolean nueva = r == null;
+                if (nueva) try {
                     if (f.f != null) {
-                        Size s = new Size(320, 320);
+                        int lado = grande ? 1080 / columnas : 320;
+                        Size s = new Size(lado, lado);
                         r = f.video() ? ThumbnailUtils.createVideoThumbnail(f.f, s, null) : ThumbnailUtils.createImageThumbnail(f.f, s, null);
                     } else if (!datos.itinerando()) {
                         if (f.i.mini == null && f.i.media == null) Sincro.nube(datos).miniatura(f.i);
@@ -1049,7 +1407,7 @@ final class Visor {
                         if (u != null) {
                             byte[] x = Sincro.nube(datos).imagen(u);
                             BitmapFactory.Options o = new BitmapFactory.Options();
-                            o.inSampleSize = buena && f.i.media != null ? 2 : 1;
+                            o.inSampleSize = buena && f.i.media != null && !grande ? 2 : 1;
                             r = BitmapFactory.decodeByteArray(x, 0, x.length, o);
                         }
                     }
@@ -1058,6 +1416,7 @@ final class Visor {
                 }
                 if (r == null) return;
                 VISTAS.put(k, r);
+                if (nueva && (!grande || f.f != null || buena)) Guardadas.mini(a, k, r);
                 final Bitmap z = r;
                 h.post(new Runnable() {
                     @Override
@@ -1135,8 +1494,7 @@ final class Visor {
         });
         v.setTag("foto");
         v.setContentDescription(f.nombre());
-        String k = f.clave() + (f.f != null ? f.f.lastModified() : "" + f.i.etag);
-        v.setImageBitmap(VISTAS.get(k));
+        v.setImageBitmap(VISTAS.get(mini(f)));
         c.addView(v, new FrameLayout.LayoutParams(-1, -1));
         int m = Pinta.dp(a, 16);
         t.setPadding(m, m, m, m * 2);

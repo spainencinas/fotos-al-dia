@@ -67,6 +67,16 @@ final class Galeria {
         MediaScannerConnection.scanFile(c.getApplicationContext(), new String[]{f.getPath()}, null, null);
     }
 
+    /** Aviso general, para las galerías que no se enteran de cada borrado suelto. */
+    static void cambiada(Context c) {
+        try {
+            c.getContentResolver().notifyChange(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null);
+            c.getContentResolver().notifyChange(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null);
+        } catch (RuntimeException e) {
+            // Solo era un aviso.
+        }
+    }
+
     /** Quita las fichas de fotos que ya no existen. Devuelve cuántas. */
     static int limpia(Context c, File raiz) {
         if (raiz.list() == null) return 0; // Si no se puede leer la memoria, no se sabe qué falta.

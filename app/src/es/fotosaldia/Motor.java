@@ -437,6 +437,8 @@ final class Motor {
         total = copias.size() + quitas.size();
         vista.progreso(album, 0, total);
         if (total == 0) return;
+        // Lo que sale, primero y de uno en uno: es rápido, deja sitio y no espera a que acaben las descargas.
+        for (Tarea t : quitas) t.run();
         ExecutorService p = Executors.newFixedThreadPool(3);
         for (Tarea t : copias) p.execute(t);
         p.shutdown();
@@ -446,7 +448,6 @@ final class Motor {
             res.parada = "Parada.";
             p.shutdownNow();
         }
-        for (Tarea t : quitas) t.run(); // Los borrados, al final y de uno en uno.
     }
 
     static boolean cambiaNube(Graph.Item i, Fila x) {

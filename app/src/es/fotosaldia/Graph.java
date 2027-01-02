@@ -163,7 +163,20 @@ class Graph {
 
     /** Un trozo de carpeta con las direcciones de las miniaturas, para el visor. Sin bajar ninguna foto. */
     Pagina pagina(Item d, String sig) throws IOException {
-        JSONObject j = pide("GET", sig != null ? sig : lugar(d) + "/children?$expand=thumbnails&$top=100", null, null);
+        return pagina(d, sig, null);
+    }
+
+    /** orden: por qué campo lo da OneDrive, para que lo primero que se ve llegue en el primer trozo. Si no lo admite, da igual. */
+    Pagina pagina(Item d, String sig, String orden) throws IOException {
+        String u = lugar(d) + "/children?$expand=thumbnails&$top=200";
+        JSONObject j;
+        if (sig != null || orden == null) j = pide("GET", sig != null ? sig : u, null, null);
+        else try {
+            j = pide("GET", u + "&$orderby=" + orden.replace(" ", "%20"), null, null);
+        } catch (Fallo f) {
+            if (f.codigo != 400 && f.codigo != 501) throw f;
+            j = pide("GET", u, null, null);
+        }
         JSONArray a = j.optJSONArray("value");
         if (a == null) throw new Fallo(0, false, "OneDrive ha contestado algo que no entiendo.");
         Pagina p = new Pagina();
@@ -245,6 +258,18 @@ class Graph {
         for (int v = 1; ; v++) {
             try {
                 mueve(id, destino, v == 1 ? null : otro(nombre, v));
+                return;
+            } catch (Fallo f) {
+                if (f.codigo != 409 || v >= 30) throw f;
+            }
+        }
+    }
+
+    /** Lo cambia de carpeta y de nombre a la vez. */
+    void mueveComo(String id, String nuevo, String destino) throws IOException {
+        for (int v = 1; ; v++) {
+            try {
+                mueve(id, destino, v == 1 ? nuevo : otro(nuevo, v));
                 return;
             } catch (Fallo f) {
                 if (f.codigo != 409 || v >= 30) throw f;

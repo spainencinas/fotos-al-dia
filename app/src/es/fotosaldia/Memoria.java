@@ -23,7 +23,7 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
     }
 
     private Memoria(Context c) {
-        super(c, "memoria.db", null, 3);
+        super(c, "memoria.db", null, 4);
     }
 
     @Override
@@ -31,12 +31,17 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
         d.execSQL("CREATE TABLE fotos(album TEXT, clave TEXT, nombre TEXT, id TEXT, hash TEXT, ctag TEXT, tam INTEGER,"
                 + " fecha INTEGER, tamnube INTEGER, PRIMARY KEY(album, clave))");
         d.execSQL("CREATE TABLE subidas(clave TEXT PRIMARY KEY, url TEXT)");
-        onUpgrade(d, 1, 3);
+        onUpgrade(d, 1, 4);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int a, int b) {
         if (a < 2) dos(d);
+        if (a < 3) tres(d);
+        d.execSQL("ALTER TABLE cola ADD COLUMN nuevo TEXT");
+    }
+
+    private static void tres(SQLiteDatabase d) {
         d.execSQL("CREATE TABLE sesiones(id INTEGER PRIMARY KEY AUTOINCREMENT, inicio INTEGER, fin INTEGER DEFAULT 0,"
                 + " veces INTEGER DEFAULT 1, cola INTEGER, como TEXT)");
         d.execSQL("CREATE TABLE movimientos(n INTEGER PRIMARY KEY AUTOINCREMENT, sesion INTEGER, tipo INTEGER, album TEXT,"
@@ -125,6 +130,7 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
                 v.put("id", o.id);
                 v.put("destino", o.destino);
                 v.put("ruta", o.ruta);
+                v.put("nuevo", o.nuevo);
                 d.insert("cola", null, v);
             }
             d.setTransactionSuccessful();
@@ -136,7 +142,7 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
     private List<Cola.Orden> cola(String donde) {
         List<Cola.Orden> l = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT n, mover, album, nombre, id, destino, ruta, error FROM cola " + donde + " ORDER BY n", null)) {
+                "SELECT n, mover, album, nombre, id, destino, ruta, error, nuevo FROM cola " + donde + " ORDER BY n", null)) {
             while (c.moveToNext()) {
                 Cola.Orden o = new Cola.Orden();
                 o.n = c.getLong(0);
@@ -147,6 +153,7 @@ final class Memoria extends SQLiteOpenHelper implements Motor.Estado, Cola.Libre
                 o.destino = c.getString(5);
                 o.ruta = c.getString(6);
                 o.error = c.getString(7);
+                o.nuevo = c.getString(8);
                 l.add(o);
             }
         }

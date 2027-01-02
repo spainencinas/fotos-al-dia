@@ -49,7 +49,7 @@ import java.util.TreeMap;
 
 /** Todas las pantallas: primeros pasos, inicio, álbumes, papelera y ajustes. */
 public final class MainActivity extends Activity {
-    private static final int GUARDAR = 1, ABRIR = 2, FAMILIA = 3;
+    private static final int GUARDAR = 1, ABRIR = 2, FAMILIA = 3, VOZ = 4;
     private static final int BIO = BiometricManager.Authenticators.BIOMETRIC_STRONG
             | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
     /** Si se está viendo la app en este momento. */
@@ -213,6 +213,7 @@ public final class MainActivity extends Activity {
         }
         else {
             Sincro.programa(this, false);
+            Sincro.alAbrir(this);
             inicio();
         }
     }
@@ -1889,6 +1890,13 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(final int que, int r, Intent i) {
         super.onActivityResult(que, r, i);
+        if (que == VOZ) {
+            Oye o = oye;
+            oye = null;
+            List<String> l = r != RESULT_OK || i == null ? null : i.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+            if (o != null && l != null && !l.isEmpty()) o.dicho(l.get(0));
+            return;
+        }
         final Uri u = i == null ? null : i.getData();
         if (r != RESULT_OK || u == null) return;
         if (que == GUARDAR || que == FAMILIA) {
@@ -1914,6 +1922,27 @@ public final class MainActivity extends Activity {
                 }
             });
         } else if (que == ABRIR) leeArchivo(u);
+    }
+
+    interface Oye {
+        void dicho(String t);
+    }
+
+    private Oye oye;
+
+    /** Abre el dictado del móvil. La app no usa el micrófono: solo recibe el texto. */
+    void escucha(String pista, Oye o) {
+        oye = o;
+        try {
+            startActivityForResult(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, pista), VOZ);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            oye = null;
+            di("Este móvil no tiene dictado. Puedes usar el micrófono del teclado");
+        }
     }
 
     /** Una copia cifrada o un archivo de familia: se mira cuál es, se pregunta y se aplica. */
